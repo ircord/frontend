@@ -16,6 +16,7 @@ const props = defineProps<{ docked: boolean; phase?: 'idle' | 'covering' | 'reve
 const { t, n: $n } = useI18n()
 const $t = t
 const chat = useChatStore()
+const voice = useVoiceStore()
 const statusNow = useNow({ interval: 1000 })
 const route = useRoute()
 const navigation = useConversationNavigation()
@@ -522,6 +523,7 @@ const drafts = computed(() => draftCount(chat.drafts))
               {{ $t('workspaceUi.sidebar.noConversations') }}
             </p>
           </div>
+          <VoiceChannels v-if="section.id === 'channels'" />
         </section>
         <!-- The open conversation's highlight, placed on its row by CSS anchoring so it glides. -->
         <span
@@ -529,8 +531,11 @@ const drafts = computed(() => draftCount(chat.drafts))
           aria-hidden="true"
         />
       </div>
-      <SidebarConnection />
     </div>
+    <SidebarConnection
+      v-if="showExpanded || !props.docked || voice.active"
+      :compact="!showExpanded && props.docked"
+    />
     <slot />
   </aside>
 </template>
