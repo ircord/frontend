@@ -7,7 +7,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ### Fixed
 
-- Signing the desktop app in through the browser works again when you signed in to the browser more than five minutes earlier. The page now asks for your password or a passkey, and then completes the sign-in. Before, nothing happened after you pressed the button.
+- Signing the desktop app in through the browser now asks for your password or a passkey when you signed in to the browser more than five minutes earlier. Before, nothing happened after you pressed the button.
 
 ## v0.13.0 — 2026-11-29
 
