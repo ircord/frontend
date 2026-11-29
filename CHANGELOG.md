@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.13.0 — 2026-11-29
+
 ### New
 
 - Sign in with a passkey instead of your password. Add one in Settings → Account → Passkeys. Then pick it on the sign-in screen, or from your browser's suggestions in the username field. You can name, rename and remove passkeys. A passkey can also stand in for your current password when you change your password or delete your account.
