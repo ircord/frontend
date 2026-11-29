@@ -111,19 +111,36 @@ const thrown = (fn: () => unknown) => {
   assert.fail('expected the core to refuse')
 }
 
-test('the answers the core gets carry no device labels of the server', () => {
+test("the answers the core gets carry the server's bytes, and no device labels", () => {
+  const key = new Uint8Array(32).fill(7)
+  const list = new Uint8Array([1, 2])
+  const bytesOf = (b: Uint8Array | null | undefined) => (b ? [...b] : b)
   const answer = claimAnswer({
-    identityKey: b64(new Uint8Array(32)),
-    deviceList: { list: b64(new Uint8Array([1, 2])) },
+    identityKey: b64(key),
+    deviceList: { list: b64(list) },
     items: [{ deviceId: 'label', keyPackage: b64(new Uint8Array([3])) }] as never,
   })!
   assert.deepEqual(Object.keys(answer).sort(), ['deviceList', 'identityKey', 'keyPackages'])
+  // The identity key goes in too: the core checks a first contact's list against it.
+  assert.deepEqual(bytesOf(answer.identityKey), [...key])
+  assert.deepEqual(bytesOf(answer.deviceList), [...list])
   assert.deepEqual([...answer.keyPackages![0]!], [3])
+  const dir = directoryAnswer({ identityKey: b64(key), deviceList: { list: b64(list) } })!
+  assert.deepEqual(Object.keys(dir).sort(), ['deviceList', 'identityKey'])
+  assert.deepEqual(bytesOf(dir.identityKey), [...key])
+  assert.deepEqual(bytesOf(dir.deviceList), [...list])
   const own = ownDirectoryAnswer({
+    identity: { identityKey: b64(key) },
+    deviceList: { list: b64(list) },
     devices: [{ deviceId: 'label', certificate: b64(new Uint8Array([4])) }] as never,
   })!
   assert.deepEqual(Object.keys(own).sort(), ['certificates', 'deviceList', 'identityKey'])
-  assert.equal(own.identityKey, null)
+  assert.deepEqual(bytesOf(own.identityKey), [...key])
+  assert.deepEqual(bytesOf(own.deviceList), [...list])
+  assert.deepEqual([...own.certificates![0]!], [4])
+  // A directory without an identity or a list says so; the core tells it from a wrong one.
+  assert.equal(ownDirectoryAnswer({ devices: [] })!.identityKey, null)
+  assert.equal(directoryAnswer({})!.deviceList, null)
   // No answer stays no answer: the core tells it from an empty one.
   assert.equal(directoryAnswer(undefined), null)
   assert.equal(claimAnswer(undefined), null)
@@ -195,7 +212,7 @@ test('nothing of an account without a list is added, and the person is told why'
   )
   assert.equal(error.code, 'not-admitted')
   assert.deepEqual(error.admissions![0]!.list, { state: 'never-published' })
-  assert.equal(notAdmittedReason(error.admissions, 'Dave'), 'list')
+  assert.equal(notAdmittedReason(error.admissions, 'Dave'), 'unpublished')
 })
 
 test('why nothing could be added reads from the admissions', () => {

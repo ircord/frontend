@@ -105,8 +105,8 @@ export function claimAnswer(
 
 /**
  * Whether an account's new devices are on hold because its device list could not be verified:
- * withheld, older than one checked, another account's, or invalid. A server that did not answer
- * is asked again on the next pass, and an identity change has its own notice.
+ * every refusal holds back, except a server that did not answer (asked again on the next pass)
+ * and an identity change (which has its own notice). A refusal the core adds later holds back too.
  */
 export function holdsBack(list: ListState) {
   return (
@@ -116,18 +116,18 @@ export function holdsBack(list: ListState) {
 
 /**
  * Why nothing of an account could be added, from the core's `not-admitted` error: its list could
- * not be verified (`list`, which includes an account that never published one: the key directory
- * alone is never enough), its server did not answer (`unanswered`), or its devices offered no key
- * package that may join (`keys`).
+ * not be verified (`list`), it never published one (`unpublished`: the key directory alone is
+ * never enough, so its devices wait until one of them runs a current IRCord), its server did not
+ * answer (`unanswered`), or its devices offered no key package that may join (`keys`).
  */
 export function notAdmittedReason(
   admissions: readonly Admission[] | undefined,
   account: string,
-): 'list' | 'unanswered' | 'keys' {
+): 'list' | 'unpublished' | 'unanswered' | 'keys' {
   const a = admissions?.find((x) => x.account.toLowerCase() === account.toLowerCase())
   if (!a) return 'keys'
   if (a.list.state === 'refused') return a.list.reason === 'unanswered' ? 'unanswered' : 'list'
-  if (a.list.state === 'never-published') return 'list'
+  if (a.list.state === 'never-published') return 'unpublished'
   return 'keys'
 }
 

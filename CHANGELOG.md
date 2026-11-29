@@ -11,7 +11,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ### Fixed
 
-- Encrypted chats now add only the devices on a person's checked device list, identified by each device's own keys. A server can no longer add a signed-out device or another person's device by mislabeling its keys. It also cannot do so by sending an older device list, or by holding back a list your device already checked. When a list cannot be verified, the chat says that the person's new devices are on hold.
+- Encrypted chats now add only the devices on a person's verified device list, identified by each device's own keys. A server can no longer add a signed-out device or another person's device by mislabeling its keys. It also cannot do so by sending an older device list, or by holding back a list your device already verified. When a list cannot be verified, the chat says that the person's new devices are on hold. Creating a group or adding people now leaves out anyone whose devices cannot be verified, and says who. People whose devices never published a device list can join encrypted chats once they open an up-to-date IRCord.
 
 ## v0.13.1 — 2026-11-29
 

@@ -15,7 +15,8 @@
       "peerNoKeys": "{name} has not set up encryption yet.",
       "peerNoKeysAcross": "{name} has not set up encryption yet, or their IRCord server does not support encrypted chats with other servers yet.",
       "peerNoAnswer": "{name}'s IRCord server did not answer. Try again later.",
-      "listUnchecked": "IRCord could not check {name}'s list of devices. Try again later.",
+      "listUnverified": "IRCord could not verify {name}'s list of devices. Try again later.",
+      "listMissing": "{name} has no list of devices yet. Ask them to open an up-to-date IRCord on one of their devices, then try again.",
       "deviceNotReady": "Set up encryption on this device first.",
       "bot": "Bots cannot take part in encrypted chats."
     },
@@ -120,6 +121,7 @@
       "remove": "Remove",
       "removeTitle": "Remove {name}?",
       "removeBody": "It can no longer read new encrypted messages. Messages it already has stay on it.",
+      "removeNotForgotten": "The device can no longer read new encrypted messages, but the server could not remove it from your devices. Remove it again.",
       "approveDevice": "Approve a device",
       "approveHelp": "Sign in on the new device and open Settings → Encryption there. Then scan its code here.",
       "approveNeedsIdentity": "This device was approved without your identity key, so it cannot approve other devices. Approve new devices from another of your devices.",
