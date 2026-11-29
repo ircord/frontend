@@ -1,12 +1,14 @@
 <script setup lang="ts" vapor>
 import type { Conversation } from '../../../shared/types/chat'
 import { channelShortcuts, chordLabel, chordUsers, isMac } from '../../../shared/utils/shortcuts'
+import { conversationSection } from '../../../shared/utils/sidebar'
 import { isConversationPath } from '../../../shared/utils/workspace-routes'
 const emit = defineEmits<{ expand: [] }>()
 const { t, n } = useI18n()
 const $t = t
 const $n = n
 const chat = useChatStore()
+const e2ee = useE2eeStore()
 const route = useRoute()
 const navigation = useConversationNavigation()
 const actions = useWorkspaceActions()
@@ -59,7 +61,7 @@ const order = useSidebarOrder()
 const directs = computed(() => [
   ...order.items(chat.networkId, 'favorites').filter((c) => c.kind === 'direct' || c.party),
   ...(chat.data?.conversations ?? []).filter(
-    (c) => c.networkId === chat.networkId && (c.kind === 'direct' || c.party) && !c.favorite,
+    (c) => c.networkId === chat.networkId && conversationSection(c) === 'directs',
   ),
 ])
 const partnerName = (c: Conversation) => order.name(c)
@@ -68,8 +70,10 @@ const channelKey = (index: number) => {
   const chord = channelShortcuts[index]
   return chord && !chordUsers(shortcutKeys.bindings.value, chord).length ? chord : undefined
 }
-const label = (name: string, index: number) =>
-  `#${name}${channelKey(index) ? ` · ${chordLabel(channelKey(index)!, mac, t)}` : ''}`
+/** A channel by its name; an encrypted group by its title, as the full sidebar lists it. */
+const channelName = (c: Conversation) => (e2ee.isGroupChannel(c) ? order.name(c) : `#${c.name}`)
+const label = (c: Conversation, index: number) =>
+  `${channelName(c)}${channelKey(index) ? ` · ${chordLabel(channelKey(index)!, mac, t)}` : ''}`
 /** What a row's dot shows, appended to its name; as in NetworkRail, mentions get a ringed dot. */
 const activity = (c: Conversation) =>
   c.mentionCount ? 'mention' : c.unreadCount && notifications.level(c) !== 'none' ? 'unread' : ''
@@ -150,7 +154,7 @@ function directLabel(c: Conversation) {
       <AppTooltip
         v-for="(channel, index) in channels"
         :key="channel.id"
-        :text="label(channel.name, index)"
+        :text="label(channel, index)"
         side="right"
       >
         <button
@@ -162,7 +166,7 @@ function directLabel(c: Conversation) {
               : 'text-muted-foreground hover:bg-accent hover:text-foreground'
           "
           :data-channel-number="index + 1"
-          :aria-label="`${label(channel.name, index)}${activityText(channel)}`"
+          :aria-label="`${label(channel, index)}${activityText(channel)}`"
           :aria-current="
             isConversationPath(route.path) && channel.id === chat.activeId ? 'page' : undefined
           "

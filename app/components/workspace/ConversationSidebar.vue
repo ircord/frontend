@@ -3,7 +3,7 @@ import { useNow } from '@vueuse/core'
 import type { Conversation } from '../../../shared/types/chat'
 import { serverViewId } from '../../stores/chat'
 import { draftCount } from '../../../shared/utils/drafts'
-import { collapsedItems } from '../../../shared/utils/sidebar'
+import { collapsedItems, conversationSection } from '../../../shared/utils/sidebar'
 import { isSortableSection } from '../../../shared/utils/sidebar-order'
 import { channelShortcuts, chordUsers } from '../../../shared/utils/shortcuts'
 import { isConversationPath } from '../../../shared/utils/workspace-routes'
@@ -76,12 +76,8 @@ const channels = computed(() =>
   order.items(chat.networkId, 'channels').filter((c) => shown.value.has(c.id)),
 )
 const e2ee = useE2eeStore()
-/** Direct messages, parties and encrypted groups, which are listed by their title. */
-const directs = computed(() =>
-  inNetwork.value.filter(
-    (c) => (c.kind === 'direct' || c.party || e2ee.isGroupChannel(c)) && !c.favorite,
-  ),
-)
+/** Direct messages and parties. */
+const directs = computed(() => inNetwork.value.filter((c) => conversationSection(c) === 'directs'))
 /** The jump key (Ctrl or ⌘ with 1 to 9) of each of the first nine channels, while it is free. */
 const channelNavigation = useChannelNavigation()
 const shortcutKeys = useShortcuts()
@@ -422,7 +418,7 @@ const drafts = computed(() => draftCount(chat.drafts))
                 :size="15"
               />
               <AppIcon
-                v-else-if="e2ee.isGroupChannel(c)"
+                v-else-if="e2ee.isGroupChannel(c) && !numbers.has(c.id)"
                 name="lock"
                 :size="15"
                 class="text-success"
@@ -442,8 +438,9 @@ const drafts = computed(() => draftCount(chat.drafts))
                     : 'text-faint'
                 "
                 ><AppIcon
-                  name="hash"
+                  :name="e2ee.isGroupChannel(c) ? 'lock' : 'hash'"
                   :size="15"
+                  :class="{ 'text-success': e2ee.isGroupChannel(c) }"
                 /><span
                   class="absolute -right-1 -top-1.5 text-[9px] font-semibold leading-none tabular-nums"
                   :class="

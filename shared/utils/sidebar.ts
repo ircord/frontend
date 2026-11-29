@@ -2,6 +2,19 @@
  * Collapsible sections of the conversation list. Each network keeps its own collapsed
  * sections, like categories in Discord, so a section is named by network and section id.
  */
+import type { Conversation } from '../types/chat'
+
+/**
+ * Which section of the conversation list shows a conversation. Every channel of the server is
+ * under Channels, an encrypted group's channel too. Direct messages and parties are under
+ * Direct messages. Favorites come first, whatever their kind.
+ */
+export function conversationSection(
+  c: Pick<Conversation, 'kind' | 'party' | 'favorite'>,
+): 'favorites' | 'channels' | 'directs' {
+  if (c.favorite) return 'favorites'
+  return c.kind === 'channel' && !c.party ? 'channels' : 'directs'
+}
 
 /** Most collapsed sections remembered on a device; the oldest are forgotten first. */
 export const maxCollapsedSections = 200
