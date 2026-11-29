@@ -1,5 +1,6 @@
 import { askPasskeySecret, confirmForSecret, NoPasskeySecret } from '../../utils/passkeys'
 import { passkeyCancelled, type PasskeySecret } from '../../../shared/webauthn'
+import { fromBase64, sameBytes } from '../../../shared/e2ee/codec'
 
 /**
  * Letting a passkey add devices to encrypted chats (ircord/issues#236), from Settings →
@@ -42,9 +43,15 @@ export function usePasskeyEncryption() {
       if (!secret) {
         const found = await confirmForSecret()
         if (!found.secret) throw new NoPasskeySecret()
-        if (!found.passkey) throw new Error(t('encryption.passkey.whichPasskey'))
         secret = found.secret
-        target = found.passkey
+        // A passkey that is on already is known by its credential ID; otherwise the one whose
+        // last use changed. enablePasskey checks the guess against what the server stores.
+        const listed = e2ee.wraps?.passkeys.find((p) =>
+          sameBytes(fromBase64(p.credentialId), found.secret!.credentialId),
+        )
+        if (listed) target = { id: listed.passkeyId, name: listed.name }
+        else if (found.passkey) target = found.passkey
+        else throw new Error(t('encryption.passkey.whichPasskey'))
       }
       await e2ee.enablePasskey(target.id, secret)
       return target.id === passkey.id

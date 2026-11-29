@@ -1,9 +1,10 @@
 <script setup vapor lang="ts">
 /**
  * The page a signed-in desktop app opens in the system browser to add itself to encrypted chats
- * with a passkey (docs/desktop-sign-in.md). It needs no session and calls no API: it asks one
- * passkey for its secret, with a challenge of its own whose signature it throws away, seals the
- * secret to the app's one-time public key, and returns it to the app's loopback listener.
+ * with a passkey (docs/desktop-sign-in.md). It needs no session and sends nothing from the
+ * prompt to the server: it asks one passkey for its secret, with a challenge of its own whose
+ * signature it throws away, seals the secret to the app's one-time public key, and returns it to
+ * the app's loopback listener.
  */
 import { askPasskeySecret, NoPasskeySecret } from '../../utils/passkeys'
 import { sealForApp } from '../../utils/e2ee-handoff'

@@ -27,6 +27,10 @@ export function toHex(bytes: Uint8Array) {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+/** Whether two byte strings are equal. */
+export const sameBytes = (a: Uint8Array, b: Uint8Array) =>
+  a.length === b.length && a.every((value, i) => value === b[i])
+
 export function fromHex(hex: string) {
   if (!/^(?:[0-9a-f]{2})*$/.test(hex)) throw new Error('not lowercase hex')
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16))

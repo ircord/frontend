@@ -1,20 +1,31 @@
+import { shallowRef } from 'vue'
 import type { PasskeySecret } from '../../shared/webauthn'
-import { fromBase64, toBase64 } from '../../shared/e2ee/codec'
+import { fromBase64, sameBytes, toBase64 } from '../../shared/e2ee/codec'
 
 /**
  * A passkey's secret from the latest prompt (its PRF output), kept so that one prompt can both
  * sign in and add this browser or a desktop app to encrypted chats (docs/wire.md 12.1 in
- * ircord/e2ee). It is held in memory for a few minutes and used at most once. Signing in reloads
- * the page, so a sign-in's secret crosses that one reload in this tab's session storage and is
- * taken out of it as soon as the next page starts. It never goes to the server.
+ * ircord/e2ee). It is held in memory for a few minutes, for one account, and used at most once.
+ * It never goes to the server.
+ *
+ * Signing in reloads the page, so a sign-in's secret crosses that one reload in this tab's
+ * session storage, for at most a minute, and the next page takes it out as soon as it starts.
+ * That is the trade for a sign-in without a second prompt: a browser may write session storage to
+ * disk for session restore, so a crash in that window can leave the secret on this computer until
+ * the tab's session ends. Only a passkey that can add devices is kept this way.
  */
 const HOLD = 5 * 60_000
 const KEY = 'ircord.passkey-secret'
 
-let held: { secret: PasskeySecret; account?: string; until: number } | undefined
+type Held = { secret: PasskeySecret; account: string; until: number }
+/** Reactive, so what offers the held secret follows its use and expiry. */
+const held = shallowRef<Held>()
+let expiry: ReturnType<typeof setTimeout> | undefined
 
-export function holdSecret(secret: PasskeySecret, account?: string) {
-  held = { secret, account, until: Date.now() + HOLD }
+export function holdSecret(secret: PasskeySecret, account: string) {
+  clearTimeout(expiry)
+  held.value = { secret, account, until: Date.now() + HOLD }
+  expiry = setTimeout(() => (held.value = undefined), HOLD)
 }
 
 /** Keeps a sign-in's secret for the page that loads after the sign-in's reload. */
@@ -57,34 +68,28 @@ export function restoreHeldSecret() {
   }
 }
 
-const sameBytes = (a: Uint8Array, b: Uint8Array) =>
-  a.length === b.length && a.every((value, i) => value === b[i])
-
 /**
- * The held secret, when it is still fresh, belongs to `account` (when known), and was made by
- * one of `credentialIds` (when given). Does not use it up: see takeSecret.
+ * The held secret, when it is still fresh, belongs to `account`, and was made by one of
+ * `credentialIds`. Does not use it up: see takeSecret.
  */
-export function heldSecret(account?: string, credentialIds?: Uint8Array[]) {
-  if (!held || held.until < Date.now()) {
-    held = undefined
-    return undefined
-  }
-  if (account && held.account && held.account !== account) return undefined
-  if (credentialIds && !credentialIds.some((id) => sameBytes(id, held!.secret.credentialId)))
-    return undefined
-  return held.secret
+export function heldSecret(account: string | undefined, credentialIds: Uint8Array[]) {
+  const value = held.value
+  if (!value || !account || value.until < Date.now() || value.account !== account) return undefined
+  if (!credentialIds.some((id) => sameBytes(id, value.secret.credentialId))) return undefined
+  return value.secret
 }
 
 /** The held secret, as heldSecret finds it, used up. */
-export function takeSecret(account?: string, credentialIds?: Uint8Array[]) {
+export function takeSecret(account: string | undefined, credentialIds: Uint8Array[]) {
   const secret = heldSecret(account, credentialIds)
-  if (secret) held = undefined
+  if (secret) forgetSecret()
   return secret
 }
 
-/** Forgets any held secret: signing out, or the person declined to use it. */
+/** Forgets any held secret: it was used, the person signed out, or declined to use it. */
 export function forgetSecret() {
-  held = undefined
+  clearTimeout(expiry)
+  held.value = undefined
   try {
     sessionStorage.removeItem(KEY)
   } catch {

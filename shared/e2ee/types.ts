@@ -124,6 +124,11 @@ export interface ConversationRecord {
 
 /** How long a device added with a passkey waits to be let into a conversation. */
 export const LET_IN_WAIT = 7 * 24 * 60 * 60_000
+/**
+ * After this long waiting in a direct chat, the person can start a new encrypted chat instead:
+ * the other person's client may not let devices in (one that predates the rule, say).
+ */
+export const LET_IN_OFFER = 10 * 60_000
 
 /** One line of an encrypted group's timeline, from a commit this device applied. */
 export interface GroupEventRecord {

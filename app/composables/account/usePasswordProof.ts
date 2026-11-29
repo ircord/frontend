@@ -24,9 +24,11 @@ export function usePasswordProof() {
     confirm: string
     danger?: boolean
     passkey: boolean
+    /** Keep the passkey's secret for encrypted chats, for the page's next step. */
+    keepPasskeySecret?: boolean
   }): Promise<PasswordProof | null> {
     let usePasskey = false
-    const { passkey, ...prompt } = request
+    const { passkey, keepPasskeySecret, ...prompt } = request
     const password = await ask({
       ...prompt,
       label: t('account.currentPassword'),
@@ -37,7 +39,11 @@ export function usePasswordProof() {
     })
     if (usePasskey) {
       try {
-        return { confirmation: await confirmWithPasskey() }
+        return {
+          confirmation: await confirmWithPasskey(
+            keepPasskeySecret ? useAuthStore().account?.id : undefined,
+          ),
+        }
       } catch (error) {
         if (passkeyCancelled(error)) return null
         throw error

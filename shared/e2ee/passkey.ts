@@ -60,56 +60,96 @@ const isDevice = (d: unknown): d is RecordDevice =>
 export const recordDevices = (record: AccountRecordJson) =>
   list<unknown>(record.devices).filter(isDevice)
 
-/**
- * What this device knows, to merge into the record: its verification marks (an account it knows
- * and has not verified removes a mark), its encrypted conversations, and devices to note.
- */
-export interface RecordUpdate {
-  /** Every account this device has a pin for, with whether it verified it and the key. */
-  pins: { account: string; identityKey: string; verified: boolean }[]
-  conversations: ConversationRecord[]
-  devices?: RecordDevice[]
+/** A verification mark this device set or removed, for the record. */
+export interface MarkChange {
+  account: string
+  identityKey: string
+  verified: boolean
+  /** When the person changed it, in milliseconds. */
+  at: number
 }
 
 /**
- * Merges this device's view into the server's record. This device's word counts for accounts and
- * conversations it knows; everything else in the record, including fields this client does not
- * know, stays.
+ * What this device has to merge into the record: the verification marks it changed since its last
+ * write (all its marks when the record is new), its encrypted conversations, and devices to note.
+ */
+export interface RecordUpdate {
+  marks: MarkChange[]
+  conversations: ConversationRecord[]
+  devices?: RecordDevice[]
+  /** Devices the account has now: entries of other devices are dropped. */
+  current?: readonly string[]
+  /** Now, in milliseconds: conversations turned off long ago are dropped. */
+  now?: number
+}
+
+/** How long the record keeps a conversation that was turned off. */
+export const RECORD_OFF_KEEP = 30 * 24 * 60 * 60_000
+
+const atOf = (value: unknown) => {
+  const at = (value as { at?: unknown } | undefined)?.at
+  return typeof at === 'number' ? at : 0
+}
+
+/**
+ * Merges this device's changes into the server's record, keeping fields this client does not
+ * know (wire.md 12.4).
+ *
+ * - Marks: only what this device changed counts. A device that never verified someone does not
+ *   remove another device's mark, and one that saw a mark removed does not bring it back. When
+ *   both changed the same account, the newer change wins.
+ * - Conversations: this device's record wins unless the server's is newer by `at`.
+ * - Devices: entries are added or updated, and with `current` those of devices the account no
+ *   longer has are dropped. With `now`, conversations turned off more than RECORD_OFF_KEEP ago
+ *   are dropped, so the record does not only grow.
  */
 export function mergeRecord(server: AccountRecordJson, update: RecordUpdate): AccountRecordJson {
-  const known = new Set(update.pins.map((p) => p.account.toLowerCase()))
-  const verified: RecordVerified[] = [
-    ...list<RecordVerified>(server.verified).filter(
-      (v) => typeof v?.account === 'string' && !known.has(v.account.toLowerCase()),
-    ),
-    ...update.pins
-      .filter((p) => p.verified)
-      .map((p) => {
-        const old = list<RecordVerified>(server.verified).find((v) =>
-          sameAccount(v?.account, p.account),
-        )
-        return { ...old, account: p.account, identityKey: p.identityKey }
-      }),
-  ]
-  const ours = new Map(update.conversations.map((c) => [c.conversationId, c]))
-  const conversations = [
-    ...list<Record<string, unknown>>(server.conversations).filter(
-      (c) => typeof c?.conversationId === 'string' && !ours.has(c.conversationId),
-    ),
-    ...update.conversations.map((c) => {
-      const old = list<Record<string, unknown>>(server.conversations).find(
-        (o) => o?.conversationId === c.conversationId,
-      )
-      // Pending invitations stay on the creator's devices, and whether this device waits to be
-      // let in is its own; the record carries the rest.
-      const { pending: _pending, letIn: _letIn, ...rest } = c
-      return { ...old, ...rest }
-    }),
-  ]
+  const serverMarks = list<RecordVerified>(server.verified).filter(
+    (v) => typeof v?.account === 'string' && typeof v.identityKey === 'string',
+  )
+  const changes = new Map<string, MarkChange>()
+  for (const m of update.marks) {
+    const key = m.account.toLowerCase()
+    if (m.at >= (changes.get(key)?.at ?? -1)) changes.set(key, m)
+  }
+  const verified: RecordVerified[] = serverMarks.filter((v) => {
+    const change = changes.get(v.account.toLowerCase())
+    return !change || atOf(v) > change.at
+  })
+  for (const [key, m] of changes) {
+    if (!m.verified) continue
+    const old = serverMarks.find((v) => v.account.toLowerCase() === key)
+    if (old && atOf(old) > m.at) continue
+    verified.push({ ...old, account: m.account, identityKey: m.identityKey, at: m.at })
+  }
+
+  const serverConversations = list<Record<string, unknown>>(server.conversations).filter(
+    (c) => typeof c?.conversationId === 'string',
+  )
+  const merged = new Map(serverConversations.map((c) => [c.conversationId as string, c]))
+  for (const c of update.conversations) {
+    const old = merged.get(c.conversationId)
+    if (old && atOf(old) > (c.at ?? 0)) continue
+    // Pending invitations stay on the creator's devices, and whether this device waits to be let
+    // in is its own; the record carries the rest.
+    const { pending: _pending, letIn: _letIn, ...rest } = c
+    merged.set(c.conversationId, { ...old, ...rest })
+  }
+  const now = update.now
+  const conversations = [...merged.values()].filter(
+    (c) => now === undefined || c.on !== false || now - atOf(c) < RECORD_OFF_KEEP,
+  )
+
   const devices = new Map(recordDevices(server).map((d) => [d.deviceId, d]))
   for (const d of update.devices ?? [])
     devices.set(d.deviceId, { ...devices.get(d.deviceId), ...d })
-  return { ...server, verified, conversations, devices: [...devices.values()] }
+  const current = update.current && new Set(update.current.map((d) => d.toLowerCase()))
+  return {
+    ...server,
+    verified,
+    conversations,
+    devices: [...devices.values()].filter((d) => !current || current.has(d.deviceId)),
+  }
 }
 
 /** Whether two records say the same, so an unchanged one is not written again. */
@@ -128,6 +168,49 @@ export function encodedCounter(bytes: Uint8Array) {
   const counter = view.getBigUint64(0)
   if (counter > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('counter out of range')
   return Number(counter)
+}
+
+/**
+ * The devices a device holding the identity key signs into the account's next device list
+ * (wire.md 3.3), or undefined when it signs none.
+ *
+ * The list follows the newest list this device checked, never the server's directory alone: a
+ * signed-out device keeps a valid certificate, so a server that lists it in the directory again
+ * must not get it back into the signed list, which members trust to let devices into
+ * conversations (7.4.5). From the checked list it drops what the directory no longer has (a
+ * device signed out), and it adds only this device when no list named it yet (a device that just
+ * added itself, 12.3) and devices this device approved itself.
+ *
+ * - `checked`: the devices of the newest list this device checked, or undefined when the server
+ *   shows none.
+ * - `seenList`: this device checked a list of the account before. Then a missing list is the
+ *   server withholding it, and nothing is signed. Only an account that never had a list starts
+ *   one from the directory.
+ * - `wasListed`: a list named this device before; one that no longer does signed it out.
+ */
+export function nextDeviceList(input: {
+  checked?: readonly string[]
+  directory: readonly string[]
+  self: string
+  seenList: boolean
+  wasListed: boolean
+  approved: readonly string[]
+}): string[] | undefined {
+  const fold = (ids: readonly string[]) => ids.map((d) => d.toLowerCase())
+  const directory = new Set(fold(input.directory))
+  const self = input.self.toLowerCase()
+  if (!directory.has(self)) return undefined
+  let base: string[]
+  if (input.checked) {
+    const checked = fold(input.checked)
+    if (!checked.includes(self) && input.wasListed) return undefined
+    base = [...checked, self]
+  } else {
+    if (input.seenList) return undefined
+    base = [...directory]
+  }
+  const next = new Set([...base, ...fold(input.approved)].filter((d) => directory.has(d)))
+  return [...next].sort()
 }
 
 /**
@@ -151,23 +234,56 @@ export function devicesToLetIn(
 /** How long another account's member waits for the account's own devices to let a device in. */
 export const LET_IN_GRACE = 60_000
 
+/** How long a member waits before trying again to let in a device it failed to add. */
+export const LET_IN_BACKOFF = 10 * 60_000
+
+/** What a member remembers about devices waiting to be let in, by conversation and device. */
+export interface LetInState {
+  /** When each device was first seen waiting. */
+  since: Map<string, number>
+  /** Until when a device that could not be added is left alone. */
+  failed: Map<string, number>
+}
+
+const letInKey = (scope: string, d: DeviceRef) =>
+  `${scope}:${d.account.toLowerCase()}:${d.deviceId.toLowerCase()}`
+
 /**
  * Which of the devices waiting to be let in this member adds now: the account's own devices add at
  * once; another account's member (a direct chat's other person, or a group admin) only after the
- * device waited `LET_IN_GRACE`. `since` remembers when each was first seen waiting, by key.
+ * device waited `LET_IN_GRACE`. A device this member failed to add waits `LET_IN_BACKOFF`, so a
+ * failing add does not claim key packages on every sync.
  */
 export function dueToLetIn(
   waiting: readonly DeviceRef[],
   own: boolean,
-  since: Map<string, number>,
+  state: LetInState,
   scope: string,
   now: number,
 ) {
   return waiting.filter((d) => {
+    const key = letInKey(scope, d)
+    if ((state.failed.get(key) ?? 0) > now) return false
     if (own) return true
-    const key = `${scope}:${d.account.toLowerCase()}:${d.deviceId}`
-    const first = since.get(key) ?? now
-    since.set(key, first)
+    const first = state.since.get(key) ?? now
+    state.since.set(key, first)
     return now - first >= LET_IN_GRACE
   })
+}
+
+/** Records the outcome of adding devices: done ones are forgotten, failed ones back off. */
+export function letInDone(
+  state: LetInState,
+  scope: string,
+  devices: readonly DeviceRef[],
+  ok: boolean,
+  now: number,
+) {
+  for (const d of devices) {
+    const key = letInKey(scope, d)
+    if (ok) {
+      state.since.delete(key)
+      state.failed.delete(key)
+    } else state.failed.set(key, now + LET_IN_BACKOFF)
+  }
 }

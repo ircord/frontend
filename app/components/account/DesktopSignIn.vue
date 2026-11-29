@@ -86,6 +86,7 @@ async function approve() {
           body: t('desktopSignIn.proveBody'),
           confirm: t('desktopSignIn.approve'),
           passkey: hasPasskey.value,
+          keepPasskeySecret: canUnlock.value && alsoUnlock.value,
         }),
       errorStatus,
     )

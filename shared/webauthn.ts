@@ -149,12 +149,12 @@ export interface PasskeySecret {
   prf: Uint8Array
 }
 
-const bytesOf = (value: unknown) =>
-  value instanceof ArrayBuffer
-    ? new Uint8Array(value)
-    : ArrayBuffer.isView(value)
-      ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-      : undefined
+function bytesOf(value: unknown) {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value)
+  if (ArrayBuffer.isView(value))
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  return undefined
+}
 
 /**
  * The PRF output of a prompt, or undefined when the authenticator gave none. The client decides by

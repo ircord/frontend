@@ -15,7 +15,6 @@ import init, {
   E2eeHandoffKey,
   type E2eePasskeyUnlock,
   envelopeClass,
-  parsePasskeyWrap,
 } from '../e2ee/vendor/ircord_e2ee_wasm.js'
 import wasmUrl from '../e2ee/vendor/ircord_e2ee_wasm_bg.wasm?url'
 import {
@@ -255,12 +254,6 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   sealAccountRecord: (json: string) => need().sealAccountRecord(json),
   openAccountRecord: (record: Uint8Array) =>
     need().openAccountRecord(record) as { counter: number; json: string },
-  parsePasskeyWrap: (wrap: Uint8Array) =>
-    parsePasskeyWrap(wrap) as {
-      account: string
-      identityKey: Uint8Array
-      credentialId: Uint8Array
-    },
   /** Starting fresh: forgets this device's keys and groups. Decrypted messages stay. */
   async dropDevice() {
     device?.free()

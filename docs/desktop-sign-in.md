@@ -57,8 +57,9 @@ There are two pages:
   `http://127.0.0.1:{port}/callback?code={code}&unlock={sealed}`. Without `unlock`, the person
   declined, or no passkey can add devices.
 - `{server origin}/desktop/unlock?port={port}&unlock={public key}` is for an app that is signed in
-  already. The page needs no session and calls no API. It asks for any passkey of the server's
-  domain, with a challenge of its own whose signature it discards. Add `rp={relying-party ID}`
+  already. The page needs no session, and it sends nothing from the passkey prompt to the server.
+  The app shell it runs in still checks for a session, as on every page. It asks for any passkey
+  of the server's domain, with a challenge of its own whose signature it discards. Add `rp={relying-party ID}`
   from `GET /api/v1/e2ee/passkey-wraps` when it differs from the server's host name. The callback
   is `http://127.0.0.1:{port}/callback?unlock={sealed}`, or `?error=cancelled`.
 

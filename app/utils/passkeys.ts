@@ -80,12 +80,16 @@ export async function signInWithPasskey(
   return result
 }
 
-/** Prove presence with one of this account's passkeys; the result replaces the password once. */
-export async function confirmWithPasskey() {
+/**
+ * Prove presence with one of this account's passkeys; the result replaces the password once.
+ * With `keepSecretFor`, the passkey's secret is held for that account, for a page that uses it
+ * next (the desktop sign-in page); otherwise it is dropped.
+ */
+export async function confirmWithPasskey(keepSecretFor?: string) {
   const { ceremony, options } = await apiClient().passkeyConfirmationOptions()
   const { json, secret } = await answer(options)
   const { confirmation } = await apiClient().confirmPasskey({ ceremony, credential: json })
-  if (secret) holdSecret(secret)
+  if (secret && keepSecretFor) holdSecret(secret, keepSecretFor)
   return confirmation
 }
 
@@ -125,8 +129,9 @@ export async function confirmForSecret() {
   const changed = after.filter(
     (p) => p.lastUsedAt && p.lastUsedAt !== before.find((b) => b.id === p.id)?.lastUsedAt,
   )
-  const passkey = changed.length === 1 ? changed[0] : after.length === 1 ? after[0] : undefined
-  return { secret, passkey }
+  if (changed.length === 1) return { secret, passkey: changed[0] }
+  if (after.length === 1) return { secret, passkey: after[0] }
+  return { secret, passkey: undefined }
 }
 
 /** The passkey gave no secret: it cannot add devices to encrypted chats (docs/wire.md 12.1). */

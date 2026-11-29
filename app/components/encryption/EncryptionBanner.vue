@@ -50,6 +50,21 @@ const plaintext = computed(
 const needsDevice = computed(() => !!record.value?.on && !e2ee.ready)
 /** A passkey added this device, and nobody let it into this chat yet. */
 const waiting = computed(() => !!chat.activeId && e2ee.waitingToLetIn(chat.activeId))
+/** Ticks once a minute, so the offer to start over appears without another change. */
+const minute = useNow({ interval: 60_000 })
+const canStartOver = computed(
+  () => (minute.value, !!chat.activeId && e2ee.canStartOver(chat.activeId)),
+)
+async function startOver() {
+  busy.value = true
+  try {
+    await e2ee.startOver(chat.activeId)
+  } catch (error) {
+    chat.notify(error instanceof Error ? error.message : String(error), { error: true })
+  } finally {
+    busy.value = false
+  }
+}
 const busy = ref(false)
 async function accept(verify: boolean) {
   if (!notice.value) return
@@ -135,14 +150,24 @@ async function accept(verify: boolean) {
     </div>
     <p
       v-if="waiting"
-      class="m-0 flex items-center gap-2 text-warning"
+      class="m-0 flex flex-wrap items-center gap-2 text-warning"
       role="status"
       data-encryption-waiting
     >
       <AppIcon
         name="lock"
         :size="15"
-      />{{ t('encryption.passkey.waiting') }}
+      />{{ canStartOver ? t('encryption.passkey.waitingLong') : t('encryption.passkey.waiting') }}
+      <UiButton
+        v-if="canStartOver"
+        size="sm"
+        variant="secondary"
+        :disabled="busy"
+        data-encryption-start-over
+        @click="startOver"
+      >
+        {{ t('encryption.passkey.startOver') }}
+      </UiButton>
     </p>
     <div
       v-if="freshNotice"

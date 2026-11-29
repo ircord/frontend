@@ -6,6 +6,7 @@ import {
   groupIdFromServer,
   groupIdToServer,
   groupOfChannel,
+  LET_IN_OFFER,
   LET_IN_WAIT,
   type Attachment,
   type ConversationRecord,
@@ -41,6 +42,7 @@ import {
   openHandover,
   parseApprovalQr,
   sealApprovalRequest,
+  sameBytes,
   sealHandover,
   tagToEncrypted,
   toBase64,
@@ -53,13 +55,17 @@ import {
   devicesToLetIn,
   dueToLetIn,
   encodedCounter,
+  letInDone,
+  type LetInState,
   mergeRecord,
+  nextDeviceList,
   parseRecord,
   RECORD_MAX_BYTES,
   recordDevices,
   sameRecord,
   type AccountRecordJson,
   type AddedWith,
+  type MarkChange,
   type RecordDevice,
 } from '../../shared/e2ee/passkey'
 import type { PasskeySecret } from '../../shared/webauthn'
@@ -165,9 +171,6 @@ function requestDevice(request: Uint8Array) {
   const accountLength = request[1] ?? 0
   return toHex(request.subarray(2 + accountLength, 2 + accountLength + 16))
 }
-
-const sameBytes = (a: Uint8Array, b: Uint8Array) =>
-  a.length === b.length && a.every((value, i) => value === b[i])
 
 const status404 = (error: unknown) => error instanceof ApiError && error.status === 404
 const status409 = (error: unknown) => error instanceof ApiError && error.status === 409
@@ -423,23 +426,35 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * checking the one the server kept, and when the server refuses its list it reads the newest
    * one and signs again on top. A device that a list named and the newest one no longer names was
    * signed out, and signs nothing.
+   *
+   * The list follows the newest checked list, not the server's directory (nextDeviceList): a
+   * server that lists a signed-out device again must not get it signed back in, because members
+   * let every listed device into their conversations (wire.md 7.4.5).
    */
   async function publishDeviceList() {
     if (!acrossServers.value || !info.value.holdsIdentity || !info.value.certified) return
     const self = info.value.deviceId!
     for (let attempt = 0; attempt < 3; attempt++) {
       const own = await apiClient().e2eeOwnDirectory()
-      const ids = own.devices.map((d) => d.deviceId).sort()
-      if (own.deviceList) {
-        const current = await call<{ devices: string[] }>(
-          'checkDeviceList',
-          fromBase64(own.deviceList.list),
-        ).catch(() => undefined)
-        if (current?.devices.includes(self)) writeLocal(listedKey(), self)
-        if (current && [...current.devices].sort().join() === ids.join()) return
-        if (current && !current.devices.includes(self) && wasListed()) return
-      }
-      if (!ids.includes(self)) return
+      const directoryIds = own.devices.map((d) => d.deviceId)
+      // A list that does not check (an older one than this device saw, say) counts as none.
+      const current = own.deviceList
+        ? await call<{ devices: string[] }>(
+            'checkDeviceList',
+            fromBase64(own.deviceList.list),
+          ).catch(() => undefined)
+        : undefined
+      if (current) noteChecked(current.devices)
+      const ids = nextDeviceList({
+        checked: current?.devices,
+        directory: directoryIds,
+        self,
+        seenList: sawList(),
+        wasListed: wasListed(),
+        approved: approvedPending(),
+      })
+      if (!ids) return
+      if (current && [...current.devices].map(fold).sort().join() === ids.join()) return
       const list = await call<Uint8Array>('signDeviceList', ids)
       try {
         await apiClient().e2eePutDeviceList(toBase64(list), encodedCounter(list))
@@ -449,15 +464,43 @@ export const useE2eeStore = defineStore('e2ee', () => {
         throw error
       }
       const kept = (await apiClient().e2eeOwnDirectory()).deviceList
-      if (kept) await call('checkDeviceList', fromBase64(kept.list)).catch(() => {})
-      writeLocal(listedKey(), self)
+      if (kept)
+        await call<{ devices: string[] }>('checkDeviceList', fromBase64(kept.list))
+          .then((checked) => noteChecked(checked.devices))
+          .catch(() => {})
       return
     }
   }
+  const fold = (id: string) => id.toLowerCase()
   /** Whether a device list this device checked named it, so a newer one without it signed it out. */
   const listedKey = () => `ircord.${auth.account?.id}.e2ee-listed`
   const wasListed = () =>
     readLocal(listedKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
+  /** Whether this device checked a list of its account, so a missing one is being withheld. */
+  const seenKey = () => `ircord.${auth.account?.id}.e2ee-seen-list`
+  const sawList = () =>
+    readLocal(seenKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
+  /** Devices this device approved with a code that no checked list names yet. */
+  const approvedKey = () => `ircord.${auth.account?.id}.e2ee-approved`
+  const approvedPending = () =>
+    readLocal(approvedKey(), (v) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [],
+    )
+  function noteChecked(devices: string[]) {
+    const self = info.value.deviceId!
+    writeLocal(seenKey(), self)
+    const named = new Set(devices.map(fold))
+    if (named.has(fold(self))) writeLocal(listedKey(), self)
+    const pending = approvedPending()
+    if (pending.some((d) => named.has(fold(d))))
+      writeLocal(
+        approvedKey(),
+        pending.filter((d) => !named.has(fold(d))),
+      )
+  }
+  function noteApproved(deviceId: string) {
+    writeLocal(approvedKey(), [...new Set([...approvedPending(), deviceId])])
+  }
   /** Whether this device's directory entry was published once (so a missing one was removed). */
   const registeredKey = () => `ircord.${auth.account?.id}.e2ee-registered`
   const wasRegistered = () =>
@@ -2381,6 +2424,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         await call('deleteNotice', notice.id)
         notices.value = notices.value.filter((n) => n.id !== notice.id)
         pins[notice.account] = { verified: false }
+        await noteMark(notice.account)
         client?.announce('notices')
       }
       const claim = await apiClient().e2eeClaim(person)
@@ -2438,7 +2482,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
   async function setVerified(peer: string, verified: boolean) {
     await call('setVerified', peer, verified)
     pins[peer] = { verified }
-    scheduleRecord()
+    await noteMark(peer)
     client?.announce('device')
   }
 
@@ -2450,6 +2494,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
     })
     notices.value = notices.value.filter((n) => n.id !== notice.id)
     pins[notice.account] = { verified: false }
+    // A new identity is not verified: the record's mark for the old one goes.
+    await noteMark(notice.account)
     checkedPeers.delete(notice.account)
     client?.announce('notices')
     // The replacement group's Welcome waited for this: join it, then read what it carried.
@@ -2613,6 +2659,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
       }),
     })
     knowDevice(deviceId)
+    // This device vouches for it: the next device list it signs names it.
+    noteApproved(deviceId)
     await apiClient().e2eeRelay({
       fromDevice: info.value.deviceId!,
       toDevice: deviceId,
@@ -2750,29 +2798,58 @@ export const useE2eeStore = defineStore('e2ee', () => {
     }
   }
 
-  /** Every account this device has a pin for, with the key and whether it was verified. */
-  async function pinSnapshot() {
+  /**
+   * The verification marks this device changed since it last wrote the record, kept in this
+   * browser so that a reload does not lose them. Only these override the record's marks, so a
+   * device that never verified someone does not remove another device's mark.
+   */
+  const marksKey = () => `ircord.${auth.account?.id}.e2ee-mark-changes`
+  const markChanges = () =>
+    readLocal(marksKey(), (v) => (Array.isArray(v) ? (v as MarkChange[]) : []))
+  async function noteMark(account: string) {
+    const pin = await call<{ identityKey: Uint8Array; verified: boolean } | undefined>(
+      'pin',
+      account,
+    ).catch(() => undefined)
+    if (!pin) return
+    const change = {
+      account,
+      identityKey: toBase64(pin.identityKey),
+      verified: pin.verified,
+      at: Date.now(),
+    }
+    writeLocal(marksKey(), [
+      ...markChanges().filter((m) => !sameAccount(m.account, account)),
+      change,
+    ])
+    scheduleRecord()
+  }
+  /** All of this device's marks, for a record that does not exist yet. */
+  async function allMarks(): Promise<MarkChange[]> {
     const peers = new Set<string>([
       ...Object.values(conversations).flatMap((c) => (c.peer ? [c.peer] : [])),
       ...Object.keys(pins),
     ])
-    const out: { account: string; identityKey: string; verified: boolean }[] = []
+    const out: MarkChange[] = []
     for (const peer of peers) {
       const pin = await call<{ identityKey: Uint8Array; verified: boolean } | undefined>(
         'pin',
         peer,
       ).catch(() => undefined)
-      if (pin)
-        out.push({ account: peer, identityKey: toBase64(pin.identityKey), verified: pin.verified })
+      if (pin?.verified)
+        out.push({ account: peer, identityKey: toBase64(pin.identityKey), verified: true, at: 0 })
     }
     return out
   }
 
+  /** The record no longer fits the core's limit even after pruning: Settings says so. */
+  const recordTooLarge = ref(false)
+
   /**
    * Writes the account record (wire.md 12.4) when a passkey can add devices: what a code approval
-   * hands over, for a device that has no approver. Merges this device's view into the server's
-   * record and writes it with the next counter; when another device wrote first, it reads, merges
-   * and writes again. Runs inside `flow`.
+   * hands over, for a device that has no approver. Merges this device's changes into the server's
+   * record (mergeRecord) and writes it with the next counter; when another device wrote first, it
+   * reads, merges and writes again. Runs inside `flow`.
    */
   async function writeRecord(devices: RecordDevice[] = [], force = false) {
     if (!ready.value || !info.value.holdsIdentity) return
@@ -2780,19 +2857,30 @@ export const useE2eeStore = defineStore('e2ee', () => {
     const generation = directory.value?.identity?.generation
     if (!generation) return
     const self = ownEntry()
+    const changes = markChanges()
     for (let attempt = 0; attempt < 3; attempt++) {
       const server = await readRecord()
       if (!server) return
+      const fresh = !Object.keys(server).length
       const extra = [...devices]
       if (self && !recordDevices(server).some((d) => d.deviceId === self.deviceId)) extra.push(self)
       const merged = mergeRecord(server, {
-        pins: await pinSnapshot(),
+        marks: fresh ? [...(await allMarks()), ...changes] : changes,
         conversations: Object.values(conversations).map((c) => toRaw(c)),
         devices: extra,
+        current: directory.value?.devices.map((d) => d.deviceId),
+        now: Date.now(),
       })
-      if (Object.keys(server).length && sameRecord(merged, server)) return
+      if (!fresh && sameRecord(merged, server)) {
+        clearMarks(changes)
+        return
+      }
       const json = JSON.stringify(merged)
-      if (new TextEncoder().encode(json).length > RECORD_MAX_BYTES) return
+      recordTooLarge.value = new TextEncoder().encode(json).length > RECORD_MAX_BYTES
+      if (recordTooLarge.value) {
+        console.warn('The account record is too large to write.')
+        return
+      }
       const sealed = await call<Uint8Array>('sealAccountRecord', json)
       try {
         const stored = await apiClient().e2eePutRecord({
@@ -2803,11 +2891,21 @@ export const useE2eeStore = defineStore('e2ee', () => {
         // The counter is remembered only from a record opened as the server's.
         const opened = await call<{ json: string }>('openAccountRecord', fromBase64(stored.record))
         accountRecord.value = parseRecord(opened.json)
+        clearMarks(changes)
         return
       } catch (error) {
         if (!status409(error)) throw error
       }
     }
+  }
+  /** Forgets the mark changes a write carried; newer ones made meanwhile stay. */
+  function clearMarks(written: MarkChange[]) {
+    writeLocal(
+      marksKey(),
+      markChanges().filter(
+        (m) => !written.some((w) => sameAccount(w.account, m.account) && w.at === m.at),
+      ),
+    )
   }
   /** Writes the record a little later: marks and encrypted conversations changed. */
   let recordTimer: ReturnType<typeof setTimeout> | undefined
@@ -2905,6 +3003,11 @@ export const useE2eeStore = defineStore('e2ee', () => {
   /**
    * Lets a passkey add devices (wire.md 12.2): seals the identity key under the passkey's secret
    * and stores it for that passkey, then writes the account record. Needs the identity key.
+   *
+   * The server stores the wrap under `passkeyId` without reading it, so this checks afterwards
+   * that the server names the secret's credential for that passkey; on a mismatch the wrap is
+   * removed again, since that passkey's prompt could never open it and removing the passkey
+   * that made it would not remove it.
    */
   async function enablePasskey(passkeyId: string, secret: PasskeySecret) {
     if (!ready.value || !info.value.holdsIdentity) throw new Error(t('encryption.passkey.needsKey'))
@@ -2912,8 +3015,16 @@ export const useE2eeStore = defineStore('e2ee', () => {
     if (!generation) throw new Error(t('encryption.passkey.needsKey'))
     const wrap = await call<Uint8Array>('sealPasskeyWrap', secret.credentialId, secret.prf)
     await apiClient().e2eePutPasskeyWrap(passkeyId, { generation, wrap: toBase64(wrap) })
+    const list = await refreshWraps()
+    const stored = list?.passkeys.find((p) => p.passkeyId === passkeyId)
+    if (!stored || !sameBytes(fromBase64(stored.credentialId), secret.credentialId)) {
+      await apiClient()
+        .e2eeDeletePasskeyWrap(passkeyId)
+        .catch(() => {})
+      await refreshWraps()
+      throw new Error(t('encryption.passkey.whichPasskey'))
+    }
     offerPasskey(false)
-    await refreshWraps()
     await flow(() => writeRecord([], true)).catch(() => {})
   }
 
@@ -3041,15 +3152,18 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * device the checked list names is added, and the core checks its key package under the pinned
    * identity key. Runs inside `flow`.
    */
-  const letInSince = new Map<string, number>()
+  const letIn: LetInState = { since: new Map(), failed: new Map() }
   const listsRead = new Map<string, { at: number; devices?: string[] }>()
+  /**
+   * The devices an account's newest signed list names, checked. The account's own list is read
+   * once per sync pass; another account's directory may come over IRC from its server, so it is
+   * read every few minutes, or at once when the server says the account changed.
+   */
   async function listedDevices(person: string) {
     const key = person.toLowerCase()
     const own = sameAccount(person, account.value)
     const cached = listsRead.get(key)
-    // Another account's directory may come over IRC from its server: read it every few minutes,
-    // or at once when the server says the account changed.
-    if (!own && cached && Date.now() - cached.at < 3 * 60_000) return cached.devices
+    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.devices
     const dir = own
       ? await apiClient()
           .e2eeOwnDirectory()
@@ -3064,12 +3178,15 @@ export const useE2eeStore = defineStore('e2ee', () => {
           () => undefined,
         )
       )?.devices
+    if (own && devices) noteChecked(devices)
     listsRead.set(key, { at: Date.now(), devices })
     return devices
   }
   async function letInListedDevices(dms: { groupId: string; peer: string }[]) {
     if (!acrossServers.value) return
     const self = info.value.deviceId!
+    // A fresh read of this account's own list for this pass, shared by every conversation.
+    listsRead.delete(account.value.toLowerCase())
     const targets: { groupId: string; accounts: string[] }[] = []
     for (const dm of dms) targets.push({ groupId: dm.groupId, accounts: [account.value, dm.peer] })
     for (const [groupId, view] of Object.entries(groups)) {
@@ -3091,7 +3208,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         const due = dueToLetIn(
           devicesToLetIn(members, person, listed, self),
           own,
-          letInSince,
+          letIn,
           groupId,
           Date.now(),
         )
@@ -3102,20 +3219,22 @@ export const useE2eeStore = defineStore('e2ee', () => {
         const items = (claim?.items ?? []).filter((i) =>
           due.some((d) => d.deviceId === i.deviceId.toLowerCase()),
         )
-        if (!items.length) continue
-        const make = () =>
-          call<Change>(
-            'addDevices',
+        let ok = false
+        if (items.length) {
+          const make = () =>
+            call<Change>(
+              'addDevices',
+              groupId,
+              items.map((i) => fromBase64(i.keyPackage)),
+            )
+          ok = await commitChange(
             groupId,
-            items.map((i) => fromBase64(i.keyPackage)),
-          )
-        await commitChange(
-          groupId,
-          make,
-          items.map((i) => ({ account: person, deviceId: i.deviceId })),
-        ).catch(() => {})
-        for (const d of due)
-          letInSince.delete(`${groupId}:${d.account.toLowerCase()}:${d.deviceId}`)
+            make,
+            items.map((i) => ({ account: person, deviceId: i.deviceId })),
+          ).catch(() => false)
+        }
+        // A failed add, or a device with no key package to claim, waits before the next try.
+        letInDone(letIn, groupId, due, ok, Date.now())
       }
     }
   }
@@ -3126,6 +3245,25 @@ export const useE2eeStore = defineStore('e2ee', () => {
     if (!ready.value || !record?.on || !record.letIn) return false
     if (Date.now() - record.letIn >= LET_IN_WAIT) return false
     return record.kind === 'group' ? !groups[record.groupId] : !groupPeers[record.groupId]
+  }
+
+  /** Whether a direct chat waited long enough that the person may start a new one instead. */
+  function canStartOver(conversationId: string) {
+    const record = conversations[conversationId]
+    return (
+      waitingToLetIn(conversationId) &&
+      record?.kind !== 'group' &&
+      Date.now() - (record?.letIn ?? 0) >= LET_IN_OFFER
+    )
+  }
+  /** Stops waiting to be let into a direct chat and starts a new encrypted chat in its place. */
+  async function startOver(conversationId: string) {
+    const record = conversations[conversationId]
+    const c = chat.data?.conversations.find((x) => x.id === conversationId)
+    if (!record || !c) return
+    const { letIn: _letIn, ...rest } = toRaw(record)
+    await saveConversation(rest)
+    await start(c)
   }
 
   /** Removes another device of this account from encryption. */
@@ -3294,6 +3432,9 @@ export const useE2eeStore = defineStore('e2ee', () => {
     deviceNoticeText: computed(() => deviceNoticeText),
     dismissDeviceNotice,
     waitingToLetIn: computed(() => waitingToLetIn),
+    canStartOver: computed(() => canStartOver),
+    startOver,
+    recordTooLarge,
     startFresh,
     signOut,
     sync,

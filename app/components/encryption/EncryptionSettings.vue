@@ -138,14 +138,14 @@ async function usePasskey(signIn = false) {
     if (passkeysSupported()) await e2ee.addWithPasskey(signIn)
     else await e2ee.addWithDesktopPasskey()
   } catch (error) {
-    if (passkeyCancelled(error) || browserSignInCancelled(error)) return
+    if (passkeyCancelled(error) || unlockCancelled(error)) return
     passkeyProblem.value = e2ee.passkeyFailure(error)
   } finally {
     passkeyBusy.value = false
   }
 }
 /** The desktop shell's rejection when the person cancels in the browser or the app. */
-const browserSignInCancelled = (error: unknown) => error === PASSKEY_UNLOCK_CANCELLED
+const unlockCancelled = (error: unknown) => error === PASSKEY_UNLOCK_CANCELLED
 
 // ---- Passkeys that add devices ------------------------------------------------------------------
 
@@ -465,6 +465,12 @@ async function startFresh() {
           </SettingRow>
         </li>
       </ul>
+      <FieldHint
+        v-if="e2ee.recordTooLarge"
+        role="status"
+      >
+        {{ t('encryption.passkey.tooLarge') }}
+      </FieldHint>
       <p
         v-if="switchNotice"
         class="m-0 text-[13px] text-muted-foreground"

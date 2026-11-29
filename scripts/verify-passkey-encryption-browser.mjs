@@ -327,28 +327,6 @@ try {
   await notice.getByRole('button', { name: 'Dismiss' }).click()
   await notice.waitFor({ state: 'detached' })
 
-  step('/desktop/unlock returns the sealed secret without a session')
-  const app = new core.E2eeHandoffKey()
-  const unlockBack = await loopback()
-  const outsider = await browser.newContext({ serviceWorkers: 'block' })
-  const plain = await outsider.newPage()
-  await plain.goto(`${url}/desktop/unlock?port=1&unlock=bad`)
-  await plain.getByText('This link is not complete.', { exact: false }).waitFor()
-  await outsider.close()
-  await alice.page.goto(
-    `${url}/desktop/unlock?port=${unlockBack.port}&unlock=${b64url(app.publicKey)}`,
-  )
-  await alice.page.getByText(/Only the app can read what the passkey gives/).waitFor()
-  await shot(alice, '06-unlock-page')
-  await alice.page.getByRole('button', { name: 'Use a passkey' }).click()
-  const unlocked = await unlockBack.query
-  await alice.page.waitForURL(/127\.0\.0\.1:\d+\/callback/)
-  const opened = app.open(Buffer.from(unlocked.unlock, 'base64url'))
-  assert(
-    Buffer.from(opened.credentialId).equals(Buffer.from(credential.credentialId, 'base64')),
-    'the hand-off names another passkey',
-  )
-
   step('/desktop/sign-in with unlock signs the app in and adds it')
   const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
@@ -375,6 +353,37 @@ try {
   })
   assert(exchange.ok(), `the app could not trade the code: ${exchange.status()}`)
   await desktop.close()
+  await alice.page.waitForURL(/127\.0\.0\.1:\d+\/callback/)
+
+  step('/desktop/unlock returns the sealed secret in a browser with no session')
+  const outsider = await browser.newContext({ serviceWorkers: 'block' })
+  const plain = await outsider.newPage()
+  await plain.goto(`${url}/desktop/unlock?port=1&unlock=bad`)
+  await plain.getByText('This link is not complete.', { exact: false }).waitFor()
+  await outsider.close()
+  // End this browser's session; its authenticator keeps the passkey.
+  await alice.page.goto(url)
+  await alice.page.evaluate(() => fetch('/api/v1/auth/logout', { method: 'POST' }))
+  await alice.context.clearCookies()
+  const app = new core.E2eeHandoffKey()
+  const unlockBack = await loopback()
+  await alice.page.goto(
+    `${url}/desktop/unlock?port=${unlockBack.port}&unlock=${b64url(app.publicKey)}`,
+  )
+  await alice.page.getByText(/Only the app can read what the passkey gives/).waitFor()
+  const session = await alice.page.evaluate(() =>
+    fetch('/api/v1/auth/session').then((r) => r.json()),
+  )
+  assert(!session.account, 'the unlock page ran with a session')
+  await shot(alice, '06-unlock-page')
+  await alice.page.getByRole('button', { name: 'Use a passkey' }).click()
+  const unlocked = await unlockBack.query
+  await alice.page.waitForURL(/127\.0\.0\.1:\d+\/callback/)
+  const opened = app.open(Buffer.from(unlocked.unlock, 'base64url'))
+  assert(
+    Buffer.from(opened.credentialId).equals(Buffer.from(credential.credentialId, 'base64')),
+    'the hand-off names another passkey',
+  )
 
   step('an authenticator without PRF still signs in, and says it cannot add this browser')
   const noPrf = await device('alice-no-prf', { prf: false })

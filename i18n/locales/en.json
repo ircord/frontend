@@ -719,10 +719,6 @@
     "neverUsed": "not used yet",
     "none": "No passkeys yet.",
     "encryption": "adds devices to encrypted chats",
-    "offer": {
-      "title": "Let “{name}” add devices to your encrypted chats?",
-      "cancel": "Not now"
-    },
     "remove": {
       "body": "This passkey can no longer sign in. Your password and other passkeys still work.",
       "encryptionBody": "This passkey can add devices to your encrypted chats. Without it you will need another device and a code. Removing it does not take the keys back from a device it already added. If someone else may have used it, start fresh in Settings → Encryption.",
