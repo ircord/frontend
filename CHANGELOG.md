@@ -7,7 +7,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ### New
 
-- Sign in with a passkey instead of your password: add one in Settings → Account → Passkeys, then pick it on the sign-in screen or from your browser's suggestions in the username field. You can name, rename and remove passkeys, and use one in place of your current password to change your password or delete your account. The desktop app can sign in through your browser, where your passkeys are.
+- Sign in with a passkey instead of your password. Add one in Settings → Account → Passkeys. Then pick it on the sign-in screen, or from your browser's suggestions in the username field. You can name, rename and remove passkeys. A passkey can also stand in for your current password when you change your password or delete your account.
 
 ### Fixed
 

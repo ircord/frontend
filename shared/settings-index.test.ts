@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { settingsDestination, type SettingsAccess } from './settings-index'
+import catalog from '../i18n/locales/en.json'
+import {
+  searchSettings,
+  settingsDestination,
+  type SettingsAccess,
+  type SettingsMessages,
+} from './settings-index'
 
 const access: SettingsAccess = {
   nativeDevice: false,
@@ -77,4 +83,26 @@ test('the speech service settings open the voice source selector while the voice
     })
     assert.deepEqual(settingsDestination(id, access), { section: 'notifications', setting: id })
   }
+})
+
+test('settings search lists Passkeys only where passkeys work', () => {
+  const lookup = (key: string) =>
+    key.split('.').reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], catalog)
+  const messages: SettingsMessages = {
+    t: (key) => {
+      const value = lookup(key)
+      return typeof value === 'string' ? value : key
+    },
+    te: (key) => lookup(key) !== undefined,
+    list: (key) => {
+      const value = lookup(key)
+      return Array.isArray(value) ? (value as string[]) : []
+    },
+  }
+  const found = (passkeys: boolean) =>
+    searchSettings('passkey', { ...access, passkeys }, messages).results.some(
+      (result) => result.entry.id === 'passkeys',
+    )
+  assert.equal(found(true), true)
+  assert.equal(found(false), false)
 })

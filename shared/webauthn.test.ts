@@ -4,10 +4,10 @@ import {
   creationOptions,
   credentialJSON,
   fromBase64url,
-  handoffCallback,
-  handoffRequest,
+  PASSKEY_NAME_LIMIT,
   passkeyCancelled,
   passkeyDefaultName,
+  passkeyName,
   requestOptions,
   toBase64url,
 } from './webauthn'
@@ -120,27 +120,16 @@ test('a new passkey is named after the browser and system', () => {
   assert.equal(passkeyDefaultName(chrome), 'Chrome on Linux')
   assert.equal(passkeyDefaultName(edge), 'Edge on Windows')
   assert.equal(passkeyDefaultName(iphone), 'Safari on iOS')
+  assert.equal(passkeyDefaultName(iphone.replace('Version/18.0', 'FxiOS/140.0')), 'Firefox on iOS')
+  assert.equal(passkeyDefaultName(iphone.replace('Version/18.0', 'EdgiOS/140.0')), 'Edge on iOS')
   assert.equal(passkeyDefaultName(''), '')
 })
 
-test('the hand-off page accepts only a well-formed challenge and a loopback port', () => {
-  const challenge = 'A'.repeat(42) + '_'
-  assert.deepEqual(handoffRequest({ challenge, port: '49152' }), { challenge, port: 49152 })
-  assert.equal(handoffRequest({ challenge, port: '80' }), null)
-  assert.equal(handoffRequest({ challenge, port: '65536' }), null)
-  assert.equal(handoffRequest({ challenge, port: '4915x' }), null)
-  assert.equal(handoffRequest({ challenge: challenge.slice(1), port: '49152' }), null)
-  assert.equal(handoffRequest({ challenge: `${challenge.slice(1)}=`, port: '49152' }), null)
-  assert.equal(handoffRequest({ challenge: [challenge], port: '49152' }), null)
-})
-
-test('the hand-off page returns to the app on 127.0.0.1 only', () => {
-  assert.equal(
-    handoffCallback(49152, { code: 'a b&c' }),
-    'http://127.0.0.1:49152/callback?code=a+b%26c',
-  )
-  assert.equal(
-    handoffCallback(49152, { error: 'cancelled' }),
-    'http://127.0.0.1:49152/callback?error=cancelled',
-  )
+test('a passkey name is cut to 64 characters without splitting one', () => {
+  assert.equal(passkeyName('Laptop'), 'Laptop')
+  const long = `${'a'.repeat(63)}🔑🔑`
+  assert.equal(passkeyName(long), `${'a'.repeat(63)}🔑`)
+  assert.equal(Array.from(passkeyName(long)).length, PASSKEY_NAME_LIMIT)
+  // 64 emoji are 128 UTF-16 units; the server counts 64 characters and accepts them.
+  assert.equal(passkeyName('🔑'.repeat(64)), '🔑'.repeat(64))
 })

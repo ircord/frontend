@@ -2,7 +2,7 @@
 
 This reference defines how a desktop app signs in through the system browser. The browser can use
 passkeys for the server's domain; the desktop apps cannot. The IRCord desktop shell and the GPUI
-client use the same contract.
+client follow this contract.
 
 ## Contract
 
@@ -30,10 +30,13 @@ The desktop shell's native side runs the steps above. Its web code uses this bri
 
 - `window.__IRCordDesktop.supportsBrowserSignIn` is `true` when the shell has browser sign-in.
 - `invoke('browser_sign_in')` resolves with the exchange's `LoginResult` (`{ account }`). It rejects
-  with a message to show, and with `The sign-in was cancelled.` after a cancel.
+  with a message to show. It rejects with `The sign-in was cancelled.` when the person cancels in
+  the app or on the browser page; the sign-in screen shows nothing for that one.
 - `invoke('cancel_browser_sign_in')` stops a pending sign-in.
 
-The sign-in screen shows **Sign in with your browser** only when the shell reports the flag.
+The sign-in screen shows **Sign in with your browser** only when the shell reports the flag and
+the server reports `passkeys: true` in `GET /api/v1/auth/registration`. Older servers have no
+hand-off routes and leave that field out.
 
 ## Defaults
 
@@ -45,9 +48,11 @@ The sign-in screen shows **Sign in with your browser** only when the shell repor
 - A page without a valid `challenge` and `port` says the link is not complete. It returns nothing.
 - `403` from the start route: the password is wrong or the confirmation expired. The page shows the error.
 - `401` from the exchange: the code expired, was used, or does not match the verifier. Start again.
+- `429` from either route: too many attempts. The start route allows 10 codes for each account in a
+  minute; the exchange counts against the sign-in limit for each address. Wait a minute and start again.
 
 ## Source
 
 - [Hand-off page](../app/components/account/DesktopSignIn.vue)
-- [Query checks and callback address](../shared/webauthn.ts)
+- [Query checks, code request and callback address](../shared/handoff.ts)
 - [Desktop shell bridge](../app/utils/platform.ts)

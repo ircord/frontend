@@ -3,10 +3,12 @@
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { passkeysQuery } from '../../queries/passkeys'
 import { createPasskey } from '../../utils/passkeys'
-import { passkeyCancelled, passkeyDefaultName } from '../../../shared/webauthn'
+import { passkeyCancelled, passkeyDefaultName, passkeyName } from '../../../shared/webauthn'
 import type { components } from '../../../shared/generated/api'
 
 type Passkey = components['schemas']['Passkey']
+/** The backend's MaxPasskeys; above it the server answers 409. */
+const MAX_PASSKEYS = 20
 const { ask, confirm } = usePrompt()
 const prove = usePasswordProof()
 const { t, d } = useI18n()
@@ -55,9 +57,8 @@ const add = () =>
     })
     if (!proof) return
     const created = await createPasskey(proof)
-    const fallback = (passkeyDefaultName(navigator.userAgent) || t('passkeys.defaultName')).slice(
-      0,
-      64,
+    const fallback = passkeyName(
+      passkeyDefaultName(navigator.userAgent) || t('passkeys.defaultName'),
     )
     // The passkey exists in the browser now, so closing this prompt still saves it.
     const name = await ask({
@@ -67,7 +68,7 @@ const add = () =>
       value: fallback,
       confirm: t('common.save'),
     })
-    const saved = await created.save(name?.trim().slice(0, 64) || fallback)
+    const saved = await created.save(passkeyName(name?.trim() ?? '') || fallback)
     return t('passkeys.addedNotice', { name: saved.name })
   })
 
@@ -80,7 +81,7 @@ const rename = (passkey: Passkey) =>
       confirm: t('common.save'),
     })
     if (!name || name === passkey.name) return
-    await apiClient().renamePasskey(passkey.id, name.slice(0, 64))
+    await apiClient().renamePasskey(passkey.id, passkeyName(name))
   })
 
 const remove = (passkey: Passkey) =>
@@ -164,7 +165,7 @@ const remove = (passkey: Passkey) =>
       <div class="form-actions flex justify-end items-center gap-2">
         <UiButton
           size="sm"
-          :disabled="busy || passkeys.length >= 20"
+          :disabled="busy || passkeys.length >= MAX_PASSKEYS"
           @click="add"
         >
           {{ $t('passkeys.add.action') }}

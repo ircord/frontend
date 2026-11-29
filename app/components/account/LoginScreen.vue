@@ -4,6 +4,7 @@
  * and account on irc.ircord.com, so it's checked against the network while you type.
  */
 import { passkeyAutofillAvailable } from '../../utils/passkeys'
+import { browserSignInFailure } from '../../utils/platform'
 import { passkeyCancelled } from '../../../shared/webauthn'
 
 const auth = useAuthStore()
@@ -124,15 +125,26 @@ function signUp() {
 let autofill: AbortController | undefined
 const passkeyBusy = ref(false)
 async function startAutofill() {
+  // Replace any earlier request before waiting, so two quick calls never leave one running.
+  const controller = new AbortController()
   autofill?.abort()
-  autofill = undefined
+  autofill = controller
+  const { signal } = controller
   if (!auth.passkeys || mode.value !== 'signin' || !(await passkeyAutofillAvailable())) return
-  const controller = (autofill = new AbortController())
+  if (signal.aborted) return
+  // Nobody asked for anything yet: a server that can't start a sign-in now stays quiet.
+  const options = await apiClient()
+    .passkeySignInOptions()
+    .catch(() => undefined)
+  if (!options || signal.aborted) return
   try {
-    await auth.passkeySignIn.mutateAsync({ autofill: true, signal: controller.signal })
+    await auth.passkeySignIn.mutateAsync({ autofill: true, signal, options })
   } catch (e) {
-    if (!controller.signal.aborted && !passkeyCancelled(e))
-      error.value = passkeyErrorText(e, (key) => t(key))
+    if (signal.aborted || passkeyCancelled(e)) return
+    error.value = passkeyErrorText(e, (key) => t(key))
+    // The server refused the chosen passkey (removed from the account, expired, too many tries):
+    // offer the passkeys again. Browser errors are not retried, so a broken browser can't loop.
+    if (!(e instanceof DOMException)) void startAutofill()
   }
 }
 watch([() => auth.passkeys, mode], () => void startAutofill(), { immediate: true })
@@ -151,7 +163,8 @@ async function passkeySignIn() {
   }
 }
 
-// The desktop shell signs in through the system browser, where passkeys work.
+// The desktop shell signs in through the system browser, where passkeys work. Offered only when
+// the server has passkeys: then the browser adds something, and the hand-off routes exist.
 const browserSignIn = usePlatform().browserSignIn
 const waitingForBrowser = ref(false)
 let browserCancelled = false
@@ -162,7 +175,10 @@ async function signInWithBrowser() {
   try {
     await auth.browserSignIn.mutateAsync()
   } catch (e) {
-    if (!browserCancelled) error.value = typeof e === 'string' ? e : errorText(e, (key) => t(key))
+    // A cancel, in the app or on the browser page, shows nothing.
+    const failure = browserCancelled ? undefined : browserSignInFailure(e)
+    if (failure !== undefined)
+      error.value = typeof failure === 'string' ? failure : errorText(failure, (key) => t(key))
   } finally {
     waitingForBrowser.value = false
   }
@@ -343,7 +359,7 @@ const createAccount = () =>
           />
           {{ $t('passkeys.signIn') }}
         </UiButton>
-        <template v-if="browserSignIn">
+        <template v-if="browserSignIn && registration?.passkeys">
           <p
             v-if="waitingForBrowser"
             class="text-[13px] text-muted-foreground"

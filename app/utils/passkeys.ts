@@ -40,10 +40,14 @@ async function answer(
 /**
  * Sign in with any of the person's passkeys for this server; no username is needed. With
  * `autofill`, the browser offers the passkeys in the username field's suggestions instead of
- * opening its own prompt, until `signal` aborts.
+ * opening its own prompt, until `signal` aborts. `started` passes options already fetched.
  */
-export async function signInWithPasskey(autofill = false, signal?: AbortSignal) {
-  const { ceremony, options } = await apiClient().passkeySignInOptions()
+export async function signInWithPasskey(
+  autofill = false,
+  signal?: AbortSignal,
+  started?: Schema['PasskeyOptions'],
+) {
+  const { ceremony, options } = started ?? (await apiClient().passkeySignInOptions())
   const credential = await answer(options, autofill ? 'conditional' : undefined, signal)
   return apiClient().passkeySignIn({ ceremony, credential })
 }

@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@pinia/colada'
 import { passkeysQuery } from '../../queries/passkeys'
-import { handoffCallback, handoffRequest } from '../../../shared/webauthn'
+import { handoffCallback, handoffRequest, requestHandoffCode } from '../../../shared/handoff'
 
 const auth = useAuthStore()
 const prove = usePasswordProof()
@@ -23,23 +23,21 @@ async function approve() {
   error.value = ''
   state.value = 'working'
   try {
-    let result
-    try {
-      result = await apiClient().startHandoff({ challenge: request.challenge })
-    } catch (e) {
-      // 422: this browser signed in more than a few minutes ago, so the server wants proof.
-      if (errorStatus(e) !== 422) throw e
-      const proof = await prove({
-        title: t('desktopSignIn.proveTitle'),
-        body: t('desktopSignIn.proveBody'),
-        confirm: t('desktopSignIn.approve'),
-        passkey: hasPasskey.value,
-      })
-      if (!proof) {
-        state.value = 'ask'
-        return
-      }
-      result = await apiClient().startHandoff({ challenge: request.challenge, ...proof })
+    const { challenge } = request
+    const result = await requestHandoffCode(
+      (proof) => apiClient().startHandoff({ challenge, ...proof }),
+      () =>
+        prove({
+          title: t('desktopSignIn.proveTitle'),
+          body: t('desktopSignIn.proveBody'),
+          confirm: t('desktopSignIn.approve'),
+          passkey: hasPasskey.value,
+        }),
+      errorStatus,
+    )
+    if (!result) {
+      state.value = 'ask'
+      return
     }
     state.value = 'done'
     location.replace(handoffCallback(request.port, { code: result.code }))

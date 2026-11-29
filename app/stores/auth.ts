@@ -148,8 +148,12 @@ export const useAuthStore = defineStore('auth', () => {
   /** Passkeys show only where the server has them on and this browser can use them. */
   const passkeys = computed(() => registration.data.value?.passkeys === true && passkeysSupported())
   const passkeySignIn = useMutation({
-    mutation: ({ autofill, signal }: { autofill?: boolean; signal?: AbortSignal } = {}) =>
-      signInWithPasskey(autofill, signal),
+    mutation: ({
+      autofill,
+      signal,
+      options,
+    }: { autofill?: boolean; signal?: AbortSignal; options?: Schema['PasskeyOptions'] } = {}) =>
+      signInWithPasskey(autofill, signal, options),
     onSuccess: (result) => enter(result.account),
   })
   /** The desktop shell signs in through the system browser, where passkeys work. */

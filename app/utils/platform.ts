@@ -176,6 +176,13 @@ function desktopNotifications(bridge: DesktopBridge): PlatformNotifications {
   }
 }
 
+/** The desktop shell's rejection of browser_sign_in when the person cancelled it. */
+export const BROWSER_SIGN_IN_CANCELLED = 'The sign-in was cancelled.'
+
+/** Whether a failed browser sign-in has something to show: a cancel does not. */
+export const browserSignInFailure = (error: unknown) =>
+  error === BROWSER_SIGN_IN_CANCELLED ? undefined : error
+
 export function createPlatform(window: ClientWindow) {
   const desktop = window.__IRCordDesktop
   const bridge = desktop && window.__TAURI__
@@ -204,7 +211,8 @@ export function createPlatform(window: ClientWindow) {
      * Sign in through the system browser, where passkeys work: the shell opens the server's
      * /desktop/sign-in page, waits on its loopback listener and exchanges the code. Resolves with
      * the account; the session cookie is stored natively, as after a password sign-in. Rejects
-     * with a message to show, or with "The sign-in was cancelled." after cancelBrowserSignIn.
+     * with a message to show, or with BROWSER_SIGN_IN_CANCELLED when the person cancels, in the
+     * app or on the browser page; that one shows nothing.
      */
     browserSignIn: bridge && desktop?.supportsBrowserSignIn
       ? {

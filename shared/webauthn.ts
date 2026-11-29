@@ -1,8 +1,8 @@
 /**
  * Conversion between the server's WebAuthn options (their JSON form, with base64url binary fields)
- * and the browser's credential API, which wants and returns ArrayBuffers. Browsers with
- * PublicKeyCredential.parseCreationOptionsFromJSON and toJSON() do this themselves; these
- * helpers cover browsers that have WebAuthn without those methods.
+ * and the browser's credential API, which wants and returns ArrayBuffers. The options are
+ * converted by hand, which works in every browser with WebAuthn; credentialJSON prefers the
+ * browser's own toJSON() and encodes by hand where it is missing.
  */
 
 type Json = Record<string, unknown>
@@ -117,11 +117,12 @@ export function passkeyCancelled(error: unknown) {
 
 /** "Chrome on macOS", from the User-Agent, as the default name of a new passkey. */
 export function passkeyDefaultName(userAgent: string) {
-  const browser = /Edg\//.test(userAgent)
+  // Firefox and Edge on iOS carry "Safari/" and their own tokens, FxiOS and EdgiOS.
+  const browser = /Edg\/|EdgiOS\/|EdgA\//.test(userAgent)
     ? 'Edge'
     : /OPR\//.test(userAgent)
       ? 'Opera'
-      : /Firefox\//.test(userAgent)
+      : /Firefox\/|FxiOS\//.test(userAgent)
         ? 'Firefox'
         : /Chrome\/|CriOS\//.test(userAgent)
           ? 'Chrome'
@@ -146,20 +147,7 @@ export function passkeyDefaultName(userAgent: string) {
   return browser && os ? `${browser} on ${os}` : browser || os || ''
 }
 
-/** The hand-off page's query, checked: the app's challenge and its loopback port. */
-export function handoffRequest(query: Record<string, unknown>) {
-  const value = (key: string) => (typeof query[key] === 'string' ? (query[key] as string) : '')
-  const challenge = value('challenge')
-  const portText = value('port')
-  const port = /^\d{4,5}$/.test(portText) ? Number(portText) : NaN
-  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge) || !(port >= 1024 && port <= 65535)) return null
-  return { challenge, port }
-}
-
-/** Where the hand-off page sends the browser: the desktop app's loopback listener. */
-export function handoffCallback(port: number, result: { code: string } | { error: 'cancelled' }) {
-  const url = new URL(`http://127.0.0.1:${port}/callback`)
-  if ('code' in result) url.searchParams.set('code', result.code)
-  else url.searchParams.set('error', result.error)
-  return url.toString()
-}
+/** The server's limit on a passkey name: 64 characters, counted as code points, not UTF-16 units. */
+export const PASSKEY_NAME_LIMIT = 64
+/** The name cut to the server's limit without splitting a character such as an emoji. */
+export const passkeyName = (name: string) => Array.from(name).slice(0, PASSKEY_NAME_LIMIT).join('')

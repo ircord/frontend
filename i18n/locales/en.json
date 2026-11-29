@@ -696,7 +696,7 @@
     "addedNotice": "Passkey “{name}” added.",
     "browser": {
       "signIn": "Sign in with your browser",
-      "waiting": "Finish signing in in your browser. Use a passkey or your password there."
+      "waiting": "Finish signing in with your browser. Use a passkey or your password there."
     },
     "changeWithPasskey": "Your passkey confirms the change in place of your current password.",
     "defaultName": "Passkey",
