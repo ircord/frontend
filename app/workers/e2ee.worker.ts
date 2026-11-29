@@ -27,6 +27,7 @@ import {
   type NoticeRecord,
   type PlainRecord,
 } from '../../shared/e2ee/types'
+import type { AccountAnswer, Admission } from '../../shared/e2ee/admission'
 
 const STATE = 'state'
 const PLAIN = 'plain'
@@ -134,12 +135,20 @@ function status(): E2eeStatus {
 
 function errorShape(error: unknown): E2eeErrorShape {
   if (error && typeof error === 'object') {
-    const e = error as { code?: unknown; message?: unknown; account?: unknown; presented?: unknown }
+    const e = error as {
+      code?: unknown
+      message?: unknown
+      account?: unknown
+      presented?: unknown
+      admissions?: unknown
+    }
     return {
       code: typeof e.code === 'string' ? e.code : 'error',
       message: typeof e.message === 'string' ? e.message : String(error),
       ...(typeof e.account === 'string' && { account: e.account }),
       ...(e.presented instanceof Uint8Array && { presented: e.presented }),
+      // `not-admitted`: why each device was held back.
+      ...(Array.isArray(e.admissions) && { admissions: e.admissions as Admission[] }),
     }
   }
   return { code: 'error', message: String(error) }
@@ -252,8 +261,9 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   sealPasskeyWrap: (credentialId: Uint8Array, prf: Uint8Array) =>
     need().sealPasskeyWrap(credentialId, prf),
   sealAccountRecord: (json: string) => need().sealAccountRecord(json),
+  /** Opening the record also anchors the device list it carries; `listStale`: write it again. */
   openAccountRecord: (record: Uint8Array) =>
-    need().openAccountRecord(record) as { counter: number; json: string },
+    need().openAccountRecord(record) as { counter: number; json: string; listStale: boolean },
   /** Starting fresh: forgets this device's keys and groups. Decrypted messages stay. */
   async dropDevice() {
     device?.free()
@@ -272,7 +282,8 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   },
   certificate: () => need().certificate,
   certificateRequest: () => need().certificateRequest(),
-  certifyDevice: (request: Uint8Array) => need().certifyDevice(request),
+  /** The core names a device it certified in the lists it signs during the next day. */
+  certifyDevice: (request: Uint8Array) => need().certifyDevice(request, Date.now()),
   installCertificate(certificate: Uint8Array) {
     need().installCertificate(certificate)
     return status()
@@ -285,17 +296,22 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   setVerified: (account: string, verified: boolean) => need().setVerified(account, verified),
   pin: (account: string) => need().pin(account),
   securityCode: (peer: string) => need().securityCode(peer),
-  startDm: (peer: string, keyPackages: Uint8Array[]) => need().startDm(peer, keyPackages),
+  // Admission (wire.md 7.4.5): the server's answers go in as they arrived, and the core decides
+  // which devices may be added, removed or signed. Nothing here picks a device or a key package.
+  admit: (account: string, answer: AccountAnswer | null) =>
+    need().admit(account, answer, Date.now()) as Admission,
+  startDm: (peer: string, theirs: AccountAnswer | null, own: AccountAnswer | null) =>
+    need().startDm(peer, theirs, own, Date.now()),
   joinDm: (welcome: Uint8Array) => need().joinDm(welcome),
   groups: () => need().groups(),
   members: (groupId: string) => need().members(groupId),
   epoch: (groupId: string) => need().epoch(groupId),
   isActive: (groupId: string) => need().isActive(groupId),
   forgetGroup: (groupId: string) => need().forgetGroup(groupId),
-  addDevices: (groupId: string, keyPackages: Uint8Array[]) =>
-    need().addDevices(groupId, keyPackages),
-  removeDevices: (groupId: string, devices: { account: string; deviceId: string }[]) =>
-    need().removeDevices(groupId, devices),
+  addDevices: (groupId: string, answers: { account: string; answer: AccountAnswer | null }[]) =>
+    need().addDevices(groupId, answers, Date.now()),
+  /** Removes the devices of `account` that its newest checked list no longer names. */
+  removeUnlisted: (groupId: string, account: string) => need().removeUnlisted(groupId, account),
   selfUpdate: (groupId: string) => need().selfUpdate(groupId),
   confirmCommit: (groupId: string) => need().confirmCommit(groupId),
   discardCommit: (groupId: string) => need().discardCommit(groupId),
@@ -303,13 +319,17 @@ const methods: Record<string, (...args: never[]) => unknown> = {
 
   // Groups of several accounts, and the in-band log (wire.md section 7).
   coreConversations: () => need().conversations(),
-  createGroup: (title: string, keyPackages: Uint8Array[]) => need().createGroup(title, keyPackages),
+  createGroup: (
+    title: string,
+    people: { account: string; answer: AccountAnswer | null }[],
+    own: AccountAnswer | null,
+  ) => need().createGroup(title, people, own, Date.now()),
   joinGroup: (welcome: Uint8Array) => need().joinGroup(welcome),
   groupSettings: (groupId: string) => need().groupSettings(groupId),
   isGroup: (groupId: string) => need().isGroup(groupId),
   removeAccounts: (groupId: string, accounts: string[]) => need().removeAccounts(groupId, accounts),
-  letBackIn: (groupId: string, account: string, keyPackages: Uint8Array[]) =>
-    need().letBackIn(groupId, account, keyPackages),
+  letBackIn: (groupId: string, account: string, answer: AccountAnswer | null) =>
+    need().letBackIn(groupId, account, answer, Date.now()),
   setGroupTitle: (groupId: string, title: string) => need().setGroupTitle(groupId, title),
   setAdmin: (groupId: string, account: string, admin: boolean) =>
     need().setAdmin(groupId, account, admin),
@@ -320,8 +340,18 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   rejoinRequest: (groupId: string) => need().rejoinRequest(groupId),
   readmit: (groupId: string, request: Uint8Array, account: string) =>
     need().readmit(groupId, request, account),
-  signDeviceList: (deviceIds: string[]) => need().signDeviceList(deviceIds),
-  checkDeviceList: (list: Uint8Array) => need().checkDeviceList(list),
+  /** What to do about this account's device list, from its directory (wire.md 3.3). */
+  nextDeviceList: (own: AccountAnswer | null) =>
+    need().nextDeviceList(own, Date.now()) as
+      | { step: 'publish'; list: Uint8Array; counter: number }
+      | { step: 'current' | 'signed-out' | 'not-yet' }
+      | { step: 'held'; reason: string },
+  /** The newest own list this device checked, for the device it approves. */
+  ownDeviceList: () => need().ownDeviceList,
+  /** The list an approver handed over: a list older than it is refused from now on. */
+  anchorDeviceList: (list: Uint8Array) => need().anchorDeviceList(list),
+  /** The person signed out another device of this account here. */
+  signOutDevice: (deviceId: string) => need().signOut(deviceId),
   groupEvents: () => getAll<GroupEventRecord>(EVENTS),
   putGroupEvents: (records: GroupEventRecord[]) => putRecords(EVENTS, records),
 

@@ -50,6 +50,19 @@ const plaintext = computed(
 const needsDevice = computed(() => !!record.value?.on && !e2ee.ready)
 /** A passkey added this device, and nobody let it into this chat yet. */
 const waiting = computed(() => !!chat.activeId && e2ee.waitingToLetIn(chat.activeId))
+/**
+ * People in this chat whose device list could not be verified, so their new devices are not
+ * added for now: one line each, this account first, named as this chat shows them.
+ */
+const heldBack = computed(() =>
+  (chat.activeId ? e2ee.heldBackIn(chat.activeId) : []).map((account) => {
+    if (account.toLowerCase() === e2ee.account.toLowerCase())
+      return { account, text: t('encryption.banner.heldBackOwn') }
+    const id = group.value ? e2ee.memberIdFor(chat.activeId, account) : ''
+    const who = (id && chat.member(id)?.nick) || (group.value ? '' : name.value) || account
+    return { account, text: t('encryption.banner.heldBack', { name: who }) }
+  }),
+)
 /** Ticks once a minute, so the offer to start over appears without another change. */
 const minute = useNow({ interval: 60_000 })
 const canStartOver = computed(
@@ -87,6 +100,7 @@ async function accept(verify: boolean) {
       fellOut ||
       (removed && !waiting) ||
       waiting ||
+      heldBack.length ||
       e2ee.deviceNotices.length ||
       e2ee.passkeysVanished
     "
@@ -168,6 +182,19 @@ async function accept(verify: boolean) {
       >
         {{ t('encryption.passkey.startOver') }}
       </UiButton>
+    </p>
+    <p
+      v-for="held in heldBack"
+      :key="held.account"
+      class="m-0 flex items-start gap-2 text-warning"
+      role="status"
+      data-encryption-held-back
+    >
+      <AppIcon
+        name="shieldAlert"
+        :size="15"
+        class="mt-0.5 shrink-0"
+      />{{ held.text }}
     </p>
     <div
       v-if="freshNotice"

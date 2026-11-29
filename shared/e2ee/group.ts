@@ -138,21 +138,3 @@ export function groupLock(facts: GroupLockFacts) {
     total: people.length,
   }
 }
-
-/**
- * The devices to remove after an account's newest signed device list: those of the account still
- * in a group that the list no longer names. The account's own devices remove them first; any
- * admin does when they did not.
- */
-export function staleDevices(
-  view: GroupView,
-  account: string,
-  listed: readonly string[],
-): DeviceRef[] {
-  const member = view.members.find((m) => sameAccount(m.account, account))
-  if (!member) return []
-  const keep = new Set(listed.map((d) => d.toLowerCase()))
-  return member.devices
-    .filter((d) => !keep.has(d.toLowerCase()))
-    .map((deviceId) => ({ account: member.account, deviceId }))
-}
