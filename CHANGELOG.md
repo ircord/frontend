@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.13.1 — 2026-11-29
+
 ### Fixed
 
 - Signing the desktop app in through the browser now asks for your password or a passkey when you signed in to the browser more than five minutes earlier. Before, nothing happened after you pressed the button.
