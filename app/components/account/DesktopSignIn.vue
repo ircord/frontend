@@ -1,0 +1,123 @@
+<script setup vapor lang="ts">
+/**
+ * The page a desktop app opens in the system browser to sign in there (docs/desktop-sign-in.md).
+ * The person confirms, the server issues a one-time code for the app's challenge, and the browser
+ * goes to the app's loopback listener with it. The app trades the code for a session of its own.
+ */
+import { useQuery } from '@pinia/colada'
+import { passkeysQuery } from '../../queries/passkeys'
+import { handoffCallback, handoffRequest } from '../../../shared/webauthn'
+
+const auth = useAuthStore()
+const prove = usePasswordProof()
+const { t } = useI18n()
+const $t = t
+const request = handoffRequest(useRoute().query)
+const state = ref<'ask' | 'working' | 'done' | 'cancelled'>('ask')
+const error = ref('')
+const passkeyList = useQuery({ ...passkeysQuery, enabled: () => auth.passkeys })
+const hasPasskey = computed(() => auth.passkeys && !!passkeyList.data.value?.passkeys.length)
+
+async function approve() {
+  if (!request) return
+  error.value = ''
+  state.value = 'working'
+  try {
+    let result
+    try {
+      result = await apiClient().startHandoff({ challenge: request.challenge })
+    } catch (e) {
+      // 422: this browser signed in more than a few minutes ago, so the server wants proof.
+      if (errorStatus(e) !== 422) throw e
+      const proof = await prove({
+        title: t('desktopSignIn.proveTitle'),
+        body: t('desktopSignIn.proveBody'),
+        confirm: t('desktopSignIn.approve'),
+        passkey: hasPasskey.value,
+      })
+      if (!proof) {
+        state.value = 'ask'
+        return
+      }
+      result = await apiClient().startHandoff({ challenge: request.challenge, ...proof })
+    }
+    state.value = 'done'
+    location.replace(handoffCallback(request.port, { code: result.code }))
+  } catch (e) {
+    state.value = 'ask'
+    error.value = passkeyErrorText(e, (key) => t(key))
+  }
+}
+function cancel() {
+  if (!request) return
+  state.value = 'cancelled'
+  location.replace(handoffCallback(request.port, { error: 'cancelled' }))
+}
+</script>
+<template>
+  <main
+    class="login-screen h-full grid [place-items:safe_center] py-6 px-4 [background:var(--rail)] overflow-y-auto"
+  >
+    <div
+      class="login-card w-[min(420px,_100%)] grid gap-3.5 [justify-items:center] pt-8 pr-7 pb-7 pl-7 rounded-lg bg-background shadow-popover text-center"
+    >
+      <BrandMark class="brand-mark block w-12 h-12 flex-none" />
+      <h1 class="text-[22px] font-[700] tracking-[-0.02em]">{{ $t('desktopSignIn.title') }}</h1>
+      <template v-if="!request">
+        <p class="text-[14px] text-muted-foreground leading-[1.55]">
+          {{ $t('desktopSignIn.invalid') }}
+        </p>
+      </template>
+      <template v-else-if="state === 'done'">
+        <p
+          class="text-[14px] text-muted-foreground leading-[1.55]"
+          role="status"
+        >
+          {{ $t('desktopSignIn.done') }}
+        </p>
+      </template>
+      <template v-else-if="state === 'cancelled'">
+        <p
+          class="text-[14px] text-muted-foreground leading-[1.55]"
+          role="status"
+        >
+          {{ $t('desktopSignIn.cancelled') }}
+        </p>
+      </template>
+      <template v-else>
+        <p class="text-[14px] text-muted-foreground leading-[1.55]">
+          {{ $t('desktopSignIn.body', { username: auth.account?.username ?? '' }) }}
+        </p>
+        <p class="text-[13px] text-muted-foreground leading-[1.55]">
+          {{ $t('desktopSignIn.warning') }}
+        </p>
+        <div class="grid gap-2 w-full">
+          <UiButton
+            class="w-full"
+            :disabled="state === 'working'"
+            @click="approve"
+          >
+            {{ $t('desktopSignIn.approve') }}
+          </UiButton>
+          <UiButton
+            class="w-full"
+            variant="secondary"
+            :disabled="state === 'working'"
+            @click="cancel"
+          >
+            {{ $t('common.cancel') }}
+          </UiButton>
+        </div>
+      </template>
+      <UiAlert
+        v-if="error"
+        as="p"
+        variant="destructive"
+        presentation="inline"
+        role="alert"
+      >
+        {{ error }}
+      </UiAlert>
+    </div>
+  </main>
+</template>

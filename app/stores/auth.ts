@@ -9,6 +9,7 @@ import { offlineArchive } from '../utils/offline-archive'
 import { clearLinkMediaCache } from '../utils/link-media-cache'
 import { peopleLookupCache } from '../utils/people-cache'
 import { linksClassificationOverrides } from '../queries/links'
+import { passkeysSupported, signInWithPasskey, type PasswordProof } from '../utils/passkeys'
 
 type Schema = components['schemas']
 /** A default avatar's URL or an uploaded image, chosen while signing up. */
@@ -144,6 +145,22 @@ export const useAuthStore = defineStore('auth', () => {
     mutation: (body: Schema['Credentials']) => apiClient().login(body),
     onSuccess: (result) => enter(result.account),
   })
+  /** Passkeys show only where the server has them on and this browser can use them. */
+  const passkeys = computed(() => registration.data.value?.passkeys === true && passkeysSupported())
+  const passkeySignIn = useMutation({
+    mutation: ({ autofill, signal }: { autofill?: boolean; signal?: AbortSignal } = {}) =>
+      signInWithPasskey(autofill, signal),
+    onSuccess: (result) => enter(result.account),
+  })
+  /** The desktop shell signs in through the system browser, where passkeys work. */
+  const browserSignIn = useMutation({
+    mutation: () => {
+      const handoff = usePlatform().browserSignIn
+      if (!handoff) throw new Error('This app can’t sign in through the browser.')
+      return handoff.start()
+    },
+    onSuccess: (result) => enter(result.account),
+  })
   const changePassword = useMutation({
     mutation: (body: Schema['PasswordChange']) => apiClient().changePassword(body),
   })
@@ -198,8 +215,8 @@ export const useAuthStore = defineStore('auth', () => {
     )
       await logout()
   }
-  async function deleteAccount(password: string) {
-    await apiClient().deleteAccount({ password })
+  async function deleteAccount(proof: PasswordProof) {
+    await apiClient().deleteAccount(proof)
     await signedOut()
   }
   /** The server stopped recognising the session (expired or deleted elsewhere). */
@@ -220,6 +237,9 @@ export const useAuthStore = defineStore('auth', () => {
     status,
     signup,
     login,
+    passkeys,
+    passkeySignIn,
+    browserSignIn,
     changePassword,
     completeOnboarding,
     logout,

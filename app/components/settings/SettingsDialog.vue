@@ -49,6 +49,7 @@ const access = computed<SettingsAccess>(() => ({
   localSpeech: localSpeech.operatorOn,
   localSpeechOn: localSpeech.active.value,
   speechServiceOn: !localSpeech.active.value,
+  passkeys: useAuthStore().passkeys,
 }))
 
 /** A part of a section that was once its own section (Read aloud). */

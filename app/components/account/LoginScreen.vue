@@ -3,11 +3,17 @@
  * Sign in or create an account with a username and password. The username is also your nick
  * and account on irc.ircord.com, so it's checked against the network while you type.
  */
+import { passkeyAutofillAvailable } from '../../utils/passkeys'
+import { passkeyCancelled } from '../../../shared/webauthn'
+
 const auth = useAuthStore()
 const { t } = useI18n()
 const $t = t
 // A link with ?signup, such as the website's "Create an account", opens the sign-up form.
-const mode = ref<'signin' | 'signup'>('signup' in useRoute().query ? 'signup' : 'signin')
+const route = useRoute()
+const mode = ref<'signin' | 'signup'>('signup' in route.query ? 'signup' : 'signin')
+// The desktop app's browser sign-in page asks for sign-in here first.
+const forDesktop = route.path === '/desktop/sign-in'
 useViewHistory('authentication-view', mode)
 const username = ref('')
 const password = ref('')
@@ -111,6 +117,59 @@ function signUp() {
     return first.value?.focus()
   }
   return createAccount()
+}
+
+// Passkeys: the browser offers them in the username field's suggestions while sign-in is open,
+// and "Sign in with a passkey" opens its own prompt. A closed or declined prompt is no error.
+let autofill: AbortController | undefined
+const passkeyBusy = ref(false)
+async function startAutofill() {
+  autofill?.abort()
+  autofill = undefined
+  if (!auth.passkeys || mode.value !== 'signin' || !(await passkeyAutofillAvailable())) return
+  const controller = (autofill = new AbortController())
+  try {
+    await auth.passkeySignIn.mutateAsync({ autofill: true, signal: controller.signal })
+  } catch (e) {
+    if (!controller.signal.aborted && !passkeyCancelled(e))
+      error.value = passkeyErrorText(e, (key) => t(key))
+  }
+}
+watch([() => auth.passkeys, mode], () => void startAutofill(), { immediate: true })
+onScopeDispose(() => autofill?.abort())
+async function passkeySignIn() {
+  autofill?.abort()
+  error.value = ''
+  passkeyBusy.value = true
+  try {
+    await auth.passkeySignIn.mutateAsync({})
+  } catch (e) {
+    if (!passkeyCancelled(e)) error.value = passkeyErrorText(e, (key) => t(key))
+    void startAutofill()
+  } finally {
+    passkeyBusy.value = false
+  }
+}
+
+// The desktop shell signs in through the system browser, where passkeys work.
+const browserSignIn = usePlatform().browserSignIn
+const waitingForBrowser = ref(false)
+let browserCancelled = false
+async function signInWithBrowser() {
+  error.value = ''
+  browserCancelled = false
+  waitingForBrowser.value = true
+  try {
+    await auth.browserSignIn.mutateAsync()
+  } catch (e) {
+    if (!browserCancelled) error.value = typeof e === 'string' ? e : errorText(e, (key) => t(key))
+  } finally {
+    waitingForBrowser.value = false
+  }
+}
+function cancelBrowserSignIn() {
+  browserCancelled = true
+  void browserSignIn?.cancel().catch(() => {})
 }
 const createAccount = () =>
   attempt(() =>
@@ -229,7 +288,7 @@ const createAccount = () =>
       <template v-else>
         <h1 class="text-[22px] font-[700] tracking-[-0.02em]">{{ $t('login.signInTitle') }}</h1>
         <p class="login-copy text-[14px] text-muted-foreground leading-[1.55]">
-          {{ $t('login.signInDescription') }}
+          {{ forDesktop ? $t('desktopSignIn.signInFirst') : $t('login.signInDescription') }}
         </p>
         <form
           class="login-form grid gap-2.5 w-full text-left"
@@ -247,7 +306,7 @@ const createAccount = () =>
                 v-bind="control"
                 :ref="(el) => (first = (el as { $el: HTMLInputElement } | null)?.$el ?? null)"
                 v-model="username"
-                autocomplete="username"
+                :autocomplete="auth.passkeys ? 'username webauthn' : 'username'"
                 autocapitalize="none"
                 spellcheck="false"
                 required
@@ -270,6 +329,38 @@ const createAccount = () =>
             {{ auth.login.isLoading ? $t('login.signingIn') : $t('login.signIn') }}
           </UiButton>
         </form>
+        <UiButton
+          v-if="auth.passkeys"
+          class="w-full"
+          variant="secondary"
+          type="button"
+          :disabled="busy || passkeyBusy"
+          @click="passkeySignIn"
+        >
+          <AppIcon
+            name="key"
+            :size="16"
+          />
+          {{ $t('passkeys.signIn') }}
+        </UiButton>
+        <template v-if="browserSignIn">
+          <p
+            v-if="waitingForBrowser"
+            class="text-[13px] text-muted-foreground"
+            role="status"
+          >
+            {{ $t('passkeys.browser.waiting') }}
+          </p>
+          <UiButton
+            class="w-full"
+            variant="secondary"
+            type="button"
+            :disabled="busy && !waitingForBrowser"
+            @click="waitingForBrowser ? cancelBrowserSignIn() : signInWithBrowser()"
+          >
+            {{ waitingForBrowser ? $t('common.cancel') : $t('passkeys.browser.signIn') }}
+          </UiButton>
+        </template>
         <i18n-t
           v-if="registration?.registrationEnabled"
           keypath="mediaUi.login.newHere"

@@ -22,6 +22,27 @@ test('copy uses the clipboard for the current platform', async () => {
   assert.deepEqual(commands, [['plugin:clipboard-manager|write_text', { text: 'desktop text' }]])
 })
 
+test('browser sign-in is offered only by a desktop shell that reports it', async () => {
+  const commands: string[] = []
+  const core = {
+    invoke: async (command: string) => {
+      commands.push(command)
+      return command === 'browser_sign_in' ? { account: { id: 'a1' } } : undefined
+    },
+  }
+  const web = createPlatform(asWindow({ navigator: { userAgent: '' } }))
+  const older = createPlatform(asWindow({ __IRCordDesktop: { titleBar: 'linux' }, __TAURI__: { core } }))
+  const shell = createPlatform(asWindow({
+    __IRCordDesktop: { titleBar: 'linux', supportsBrowserSignIn: true },
+    __TAURI__: { core },
+  }))
+  assert.equal(web.browserSignIn, undefined)
+  assert.equal(older.browserSignIn, undefined)
+  assert.deepEqual(await shell.browserSignIn?.start(), { account: { id: 'a1' } })
+  await shell.browserSignIn?.cancel()
+  assert.deepEqual(commands, ['browser_sign_in', 'cancel_browser_sign_in'])
+})
+
 describe('notification platform', () => {
   test('a normal tab uses web notifications and handles worker messages', async () => {
     const worker = new EventTarget()

@@ -1,4 +1,5 @@
 import { createDesktopClient, type DesktopCore } from './desktop-client'
+import type { components } from '../../shared/generated/api'
 
 export type PlatformPermission = NotificationPermission | 'unsupported'
 
@@ -63,6 +64,7 @@ type ClientWindow = Window &
       version?: string
       canCheckForUpdates?: boolean
       supportsSpeechService?: boolean
+      supportsBrowserSignIn?: boolean
     }
     __TAURI__?: DesktopBridge
   }
@@ -196,6 +198,20 @@ export function createPlatform(window: ClientWindow) {
     chooseServer: bridge
       ? async () => {
           await bridge.core.invoke('choose_server')
+        }
+      : undefined,
+    /**
+     * Sign in through the system browser, where passkeys work: the shell opens the server's
+     * /desktop/sign-in page, waits on its loopback listener and exchanges the code. Resolves with
+     * the account; the session cookie is stored natively, as after a password sign-in. Rejects
+     * with a message to show, or with "The sign-in was cancelled." after cancelBrowserSignIn.
+     */
+    browserSignIn: bridge && desktop?.supportsBrowserSignIn
+      ? {
+          start: () => bridge.core.invoke<components['schemas']['LoginResult']>('browser_sign_in'),
+          cancel: async () => {
+            await bridge.core.invoke('cancel_browser_sign_in')
+          },
         }
       : undefined,
     client,

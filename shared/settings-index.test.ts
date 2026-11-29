@@ -11,6 +11,7 @@ const access: SettingsAccess = {
   localSpeech: true,
   localSpeechOn: false,
   speechServiceOn: true,
+  passkeys: true,
 }
 
 test('the voice model settings open its switch until it is on', () => {

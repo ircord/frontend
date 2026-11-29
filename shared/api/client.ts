@@ -112,6 +112,26 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
       ),
     changePassword: (body: Schema['PasswordChange']) =>
       empty(client.POST('/api/v1/auth/password', { body })),
+    passkeySignInOptions: () => read(client.POST('/api/v1/auth/passkeys/sign-in/options')),
+    passkeySignIn: (body: Schema['PasskeyAssertion']) =>
+      read(client.POST('/api/v1/auth/passkeys/sign-in', { body })),
+    passkeys: () => read(client.GET('/api/v1/auth/passkeys')),
+    passkeyRegistrationOptions: (body: Schema['PasskeyProof']) =>
+      read(client.POST('/api/v1/auth/passkeys/registration/options', { body })),
+    addPasskey: (body: Schema['PasskeyRegistration']) =>
+      read(client.POST('/api/v1/auth/passkeys', { body })),
+    renamePasskey: (id: string, name: string) =>
+      read(
+        client.PATCH('/api/v1/auth/passkeys/{id}', { params: { path: { id } }, body: { name } }),
+      ),
+    removePasskey: (id: string) =>
+      empty(client.DELETE('/api/v1/auth/passkeys/{id}', { params: { path: { id } } })),
+    passkeyConfirmationOptions: () =>
+      read(client.POST('/api/v1/auth/passkeys/confirmation/options')),
+    confirmPasskey: (body: Schema['PasskeyAssertion']) =>
+      read(client.POST('/api/v1/auth/passkeys/confirmation', { body })),
+    startHandoff: (body: Schema['HandoffStart']) =>
+      read(client.POST('/api/v1/auth/handoff', { body })),
     completeOnboarding: () => empty(client.POST('/api/v1/auth/onboarding/complete')),
     logout: () => empty(client.POST('/api/v1/auth/logout')),
     appAppearance: () => read(client.GET('/api/v1/app/appearance')),
