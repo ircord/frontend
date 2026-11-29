@@ -5,12 +5,14 @@ export class E2eeError extends Error {
   readonly code: string
   readonly account?: string
   readonly presented?: Uint8Array
+  readonly admissions?: E2eeErrorShape['admissions']
   constructor(shape: E2eeErrorShape) {
     super(shape.message)
     this.name = 'E2eeError'
     this.code = shape.code
     this.account = shape.account
     this.presented = shape.presented
+    this.admissions = shape.admissions
   }
 }
 

@@ -3,6 +3,7 @@
  * encryption worker keeps per account in IndexedDB, and the payload shapes of the wire
  * specification (github.com/ircord/e2ee, docs/wire.md section 6).
  */
+import type { Admission } from './admission'
 
 /** One IndexedDB database per account: the device state and the local store of decrypted messages. */
 export const E2EE_DB_PREFIX = 'ircord-e2ee-'
@@ -25,6 +26,8 @@ export interface E2eeErrorShape {
   message: string
   account?: string
   presented?: Uint8Array
+  /** With `not-admitted`: the core's decision about each account, saying why nothing was added. */
+  admissions?: Admission[]
 }
 
 export interface Attachment {

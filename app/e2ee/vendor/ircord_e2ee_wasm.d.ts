@@ -13,6 +13,18 @@ export interface StateStore {
     save(state: Uint8Array): void;
 }
 
+/** What a server returned about one account, as it arrived: a key
+ * directory entry or a key package claim. `null` or `undefined` in its
+ * place means the server did not answer. The server's device labels are
+ * not passed: each device is the one its own certificate names. */
+export interface AccountAnswer {
+    identityKey?: Uint8Array | null;
+    deviceList?: Uint8Array | null;
+    keyPackages?: Uint8Array[];
+    /** This account only: the device certificates its directory shows. */
+    certificates?: Uint8Array[];
+}
+
 
 
 /**
@@ -27,11 +39,34 @@ export class E2eeDevice {
      * messages it forgot, which a new group replaces.
      */
     acceptIdentityChange(account: string, identity_key: Uint8Array | number[]): Array<any>;
-    addDevices(group_id: string, key_packages: Array<any>): any;
+    /**
+     * Adds devices from the server's answers about their accounts,
+     * `[{ account, answer }]`: every device `admit` lets in that the
+     * conversation lacks. Throws `not-admitted` when there is nothing to
+     * add. Returns the commit with `added` and `admissions`.
+     */
+    addDevices(group_id: string, answers: Array<any>, now_ms: number): any;
     /**
      * The admins present in a group now: `[{ account, identityKey }]`.
      */
     admins(group_id: string): Array<any>;
+    /**
+     * Which devices of `account` may be in this device's conversations,
+     * from the server's `answer` about it. Records a list that checks.
+     * Returns `{ account, list: { state, counter?, reason? },
+     * identityChange?, devices, ready, held: [{ device?, why }], work:
+     * [{ groupId, add, remove, role, addDue, removeDue }] }`; for each due
+     * `work` item, claim and call `addDevices`, or call `removeUnlisted`.
+     */
+    admit(account: string, answer: any, now_ms: number): any;
+    /**
+     * Records the list an approver handed over, or the account record
+     * carried, verified under this account's identity key. Call it after
+     * the certificate and before the first `nextDeviceList` or `admit` of
+     * this account; until then a list that leaves this device out is
+     * refused as `unanchored`.
+     */
+    anchorDeviceList(list: Uint8Array | number[]): void;
     /**
      * Tries the candidate commits for the current epoch in position order
      * and applies the first one the core accepts. Returns `{ accepted,
@@ -41,12 +76,11 @@ export class E2eeDevice {
      */
     applyCandidates(group_id: string, candidates: Array<any>): any;
     certificateRequest(): Uint8Array;
-    certifyDevice(request: Uint8Array | number[]): Uint8Array;
     /**
-     * Checks a signed device list. Returns `{ account, counter, devices,
-     * stale: [{ groupId, device }] }`.
+     * Certifies another device of this account, and remembers it for the
+     * lists this device signs during the next day. Needs the identity key.
      */
-    checkDeviceList(list: Uint8Array | number[]): any;
+    certifyDevice(request: Uint8Array | number[], now_ms: number): Uint8Array;
     confirmCommit(group_id: string): void;
     /**
      * Every conversation: `[{ kind: "dm", groupId, peer }]` and
@@ -74,10 +108,14 @@ export class E2eeDevice {
      */
     static createFromPasskey(store: StateStore, account: string, wrap: Uint8Array | number[], prf: Uint8Array | number[], identity_key: Uint8Array | number[]): E2eeDevice;
     /**
-     * Starts a group. Returns `{ groupId, settings, members, welcome }`;
-     * the Welcome goes to every added account.
+     * Starts a group with the people picked, from the server's answer
+     * about each (`[{ account, answer }]`) and about this account. A
+     * person with nothing ready is left out and reported in `admissions`;
+     * throws `not-admitted` when no one is ready. Returns `{ groupId,
+     * settings, members, welcome, added, admissions }`; the Welcome goes
+     * to every added account.
      */
-    createGroup(title: string, key_packages: Array<any>): any;
+    createGroup(title: string, people: Array<any>, own: any, now_ms: number): any;
     discardCommit(group_id: string): void;
     /**
      * Encrypts plain text with a new message id. Returns `{ id, tags }`.
@@ -123,13 +161,24 @@ export class E2eeDevice {
     keyPackages(count: number): Array<any>;
     lastResortKeyPackage(): Uint8Array;
     /**
-     * Removes an account's devices and adds its new ones in one commit:
-     * letting a person who started fresh back in. Needs an admin.
+     * Removes an account's devices and adds the ones `admit` lets in from
+     * the server's answer, in one commit: letting a person who started
+     * fresh back in. Needs an admin, who accepted the identity change.
      */
-    letBackIn(group_id: string, account: string, key_packages: Array<any>): any;
+    letBackIn(group_id: string, account: string, answer: any, now_ms: number): any;
     members(group_id: string): any;
     /**
-     * Opens the account record. Returns `{ counter, json }`.
+     * What to do about this account's device list, from the server's
+     * answer about this account (its directory: list and certificates).
+     * Returns `{ step: "publish", list, counter }` (upload it; on a refused
+     * counter read again and call again), `{ step: "current" }`, `{ step:
+     * "signed-out" }`, `{ step: "held", reason }` or `{ step: "not-yet" }`.
+     */
+    nextDeviceList(own: any, now_ms: number): any;
+    /**
+     * Opens the account record, and anchors the list it carries. Returns
+     * `{ counter, json, listStale }`; seal the record again when
+     * `listStale` is set.
      */
     openAccountRecord(record: Uint8Array | number[]): any;
     /**
@@ -167,9 +216,10 @@ export class E2eeDevice {
      */
     removeAccounts(group_id: string, accounts: Array<any>): any;
     /**
-     * Removes devices given as `[{ account, deviceId }]`.
+     * Removes the devices of `account` that its newest checked list no
+     * longer names.
      */
-    removeDevices(group_id: string, devices: Array<any>): any;
+    removeUnlisted(group_id: string, account: string): any;
     /**
      * Seals the account record's JSON text, with the next counter. Changes
      * nothing: open the record the server keeps once it accepted this one.
@@ -194,15 +244,17 @@ export class E2eeDevice {
     setTagBudget(chars: number): void;
     setVerified(account: string, verified: boolean): void;
     /**
-     * Signs this account's device list from device ids in hex. Needs the
-     * identity key. Changes nothing on this device: after the server
-     * accepts the list, check the list it keeps (`checkDeviceList`); when
-     * the server refuses it, read and check the server's list and sign
-     * again on top of it. A device the newest list no longer names was
-     * signed out and signs no list (`docs/wire.md` 3.3).
+     * The person signed out a device of this account here (hex id): the
+     * lists this device signs leave it out.
      */
-    signDeviceList(device_ids: Array<any>): Uint8Array;
-    startDm(peer: string, key_packages: Array<any>): any;
+    signOut(device_id: string): void;
+    /**
+     * Starts a DM from the server's answers about the peer and about this
+     * account. Throws `not-admitted` (with `admissions`) when no device of
+     * the peer may be added. Returns `{ groupId, peer, commit, welcome,
+     * groupInfo, added, admissions }`.
+     */
+    startDm(peer: string, theirs: any, own: any, now_ms: number): any;
     /**
      * `unlockWithPasskey` with a passkey prompt that a browser page handed
      * to this app.
@@ -219,6 +271,12 @@ export class E2eeDevice {
     readonly deviceKey: Uint8Array;
     readonly holdsIdentity: boolean;
     readonly identityKey: Uint8Array | undefined;
+    /**
+     * The newest list of this account this device checked, as it
+     * arrived: the `deviceList` an approver puts in the code handover and
+     * a device that holds the identity key puts in the account record.
+     */
+    readonly ownDeviceList: Uint8Array | undefined;
 }
 
 /**
@@ -299,20 +357,21 @@ export interface InitOutput {
     readonly __wbg_e2eepasskeyunlock_free: (a: number, b: number) => void;
     readonly e2eedevice_acceptIdentityChange: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_account: (a: number) => [number, number];
-    readonly e2eedevice_addDevices: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_addDevices: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
     readonly e2eedevice_admins: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eedevice_admit: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
+    readonly e2eedevice_anchorDeviceList: (a: number, b: number, c: number) => [number, number];
     readonly e2eedevice_applyCandidates: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly e2eedevice_certificate: (a: number) => [number, number];
     readonly e2eedevice_certificateRequest: (a: number) => [number, number, number, number];
-    readonly e2eedevice_certifyDevice: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly e2eedevice_checkDeviceList: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eedevice_certifyDevice: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly e2eedevice_confirmCommit: (a: number, b: number, c: number) => [number, number];
     readonly e2eedevice_conversations: (a: number) => [number, number, number];
     readonly e2eedevice_createAccount: (a: any, b: number, c: number) => [number, number, number];
     readonly e2eedevice_createDevice: (a: any, b: number, c: number) => [number, number, number];
     readonly e2eedevice_createFromHandoff: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly e2eedevice_createFromPasskey: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
-    readonly e2eedevice_createGroup: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_createGroup: (a: number, b: number, c: number, d: any, e: any, f: number) => [number, number, number];
     readonly e2eedevice_deviceId: (a: number) => [number, number];
     readonly e2eedevice_deviceKey: (a: number) => [number, number];
     readonly e2eedevice_discardCommit: (a: number, b: number, c: number) => [number, number];
@@ -335,10 +394,12 @@ export interface InitOutput {
     readonly e2eedevice_joinGroup: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_keyPackages: (a: number, b: number) => [number, number, number];
     readonly e2eedevice_lastResortKeyPackage: (a: number) => [number, number, number, number];
-    readonly e2eedevice_letBackIn: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly e2eedevice_letBackIn: (a: number, b: number, c: number, d: number, e: number, f: any, g: number) => [number, number, number];
     readonly e2eedevice_members: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eedevice_nextDeviceList: (a: number, b: any, c: number) => [number, number, number];
     readonly e2eedevice_open: (a: any) => [number, number, number];
     readonly e2eedevice_openAccountRecord: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eedevice_ownDeviceList: (a: number) => [number, number];
     readonly e2eedevice_pin: (a: number, b: number, c: number) => any;
     readonly e2eedevice_pinIdentity: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly e2eedevice_processCommit: (a: number, b: number, c: number) => [number, number, number];
@@ -346,7 +407,7 @@ export interface InitOutput {
     readonly e2eedevice_receive: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_rejoinRequest: (a: number, b: number, c: number) => [number, number, number, number];
     readonly e2eedevice_removeAccounts: (a: number, b: number, c: number, d: any) => [number, number, number];
-    readonly e2eedevice_removeDevices: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_removeUnlisted: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_sealAccountRecord: (a: number, b: number, c: number) => [number, number, number, number];
     readonly e2eedevice_sealIdentityFor: (a: number, b: number, c: number) => [number, number, number, number];
     readonly e2eedevice_sealPasskeyWrap: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
@@ -356,8 +417,8 @@ export interface InitOutput {
     readonly e2eedevice_setGroupTitle: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_setTagBudget: (a: number, b: number) => [number, number];
     readonly e2eedevice_setVerified: (a: number, b: number, c: number, d: number) => [number, number];
-    readonly e2eedevice_signDeviceList: (a: number, b: any) => [number, number, number, number];
-    readonly e2eedevice_startDm: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_signOut: (a: number, b: number, c: number) => [number, number];
+    readonly e2eedevice_startDm: (a: number, b: number, c: number, d: any, e: any, f: number) => [number, number, number];
     readonly e2eedevice_unlockWithHandoff: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly e2eedevice_unlockWithPasskey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly e2eehandoffkey_new: () => [number, number, number];

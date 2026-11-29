@@ -13,6 +13,14 @@ export function readLocal<T>(
   }
 }
 
+export function removeLocal(key: string, area: 'local' | 'session' = 'local') {
+  try {
+    ;(area === 'local' ? localStorage : sessionStorage).removeItem(key)
+  } catch {
+    // Unavailable storage holds nothing to remove.
+  }
+}
+
 export function writeLocal(key: string, value: unknown, area: 'local' | 'session' = 'local') {
   try {
     ;(area === 'local' ? localStorage : sessionStorage).setItem(key, JSON.stringify(value))

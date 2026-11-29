@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { commitEvents, groupLock, groupView, isGroupAdmin, staleDevices } from './group'
+import { commitEvents, groupLock, groupView, isGroupAdmin } from './group'
 import { groupChannel, groupIdFromServer, groupIdToServer, groupOfChannel } from './types'
 
 const id = '00112233445566778899aabbccddeeff'
@@ -128,16 +128,6 @@ test('the lock counts the other people you verified', () => {
   assert.equal(groupLock({ ...facts, changed: ['SAM'] }).state, 'attention')
   assert.equal(groupLock({ ...facts, trouble: true }).state, 'attention')
   assert.equal(groupLock({ ...facts, view: undefined }).state, 'attention')
-})
-
-test('devices a newer signed list no longer names are stale', () => {
-  const view = groupView(id, settings(), [
-    ...devices('alex', 'a1', 'a2'),
-    ...devices('peter', 'p1'),
-  ])
-  assert.deepEqual(staleDevices(view, 'Alex', ['A1']), [{ account: 'alex', deviceId: 'a2' }])
-  assert.deepEqual(staleDevices(view, 'alex', ['a1', 'a2']), [])
-  assert.deepEqual(staleDevices(view, 'sam', []), [])
 })
 
 test('group IDs convert between the core (hex) and the server (base64url)', () => {

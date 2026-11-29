@@ -23,7 +23,6 @@ import {
   groupView,
   isGroupAdmin,
   sameAccount,
-  staleDevices,
   type AppliedCommit,
   type CoreSettings,
   type DeviceRef,
@@ -52,16 +51,21 @@ import {
 } from '../../shared/e2ee/codec'
 import { presentMessage, type ConversationEffects, buildEffects } from '../../shared/e2ee/present'
 import {
-  devicesToLetIn,
-  dueToLetIn,
+  claimAnswer,
+  directoryAnswer,
+  holdsBack,
+  LetInBackoff,
+  notAdmittedReason,
+  ownDirectoryAnswer,
+  type AccountAnswer,
+  type Admission,
+  type ListRefusal,
+  type ListState,
+} from '../../shared/e2ee/admission'
+import {
   encodedCounter,
-  letInDone,
-  type LetInState,
   mergeRecord,
-  nextDeviceList,
-  deviceListInputs,
   noteFor,
-  pendingApprovals,
   parseRecord,
   RECORD_MAX_BYTES,
   recordDevices,
@@ -107,7 +111,15 @@ export interface DeviceNotice {
 }
 type Chat = Awaited<ReturnType<ReturnType<typeof apiClient>['e2eeChats']>>['items'][number]
 type ChatChange = { groupId?: string; account?: string; reason: string }
-type Change = { epoch: number; commit: Uint8Array; welcome?: Uint8Array; groupInfo?: Uint8Array }
+type Change = {
+  epoch: number
+  commit: Uint8Array
+  welcome?: Uint8Array
+  groupInfo?: Uint8Array
+  /** A commit that adds devices: those it adds, as their certificates name them. */
+  added?: DeviceRef[]
+  admissions?: Admission[]
+}
 type CoreConversation =
   | { kind: 'dm'; groupId: string; peer: string }
   | { kind: 'group'; groupId: string; settings: CoreSettings }
@@ -127,8 +139,6 @@ type ChatChangeMeta = {
 
 /** Errors of the worker or storage, not of the object: what failed may work on the next try. */
 const RETRYABLE = new Set(['storage', 'worker', 'stopped', 'error'])
-/** How long an admin waits before removing a device an account's own list left out. */
-const STALE_GRACE = 10 * 60_000
 
 /** The largest encrypted group: 32 accounts (wire.md 7.4). */
 export const GROUP_MAX_ACCOUNTS = 32
@@ -395,11 +405,18 @@ export const useE2eeStore = defineStore('e2ee', () => {
       retries.value++
     }
     phase.value = 'ready'
+    // Notes of the client's own list rules from before the core decided (v0.13): no longer read.
+    for (const note of ['e2ee-listed', 'e2ee-seen-list', 'e2ee-approved'])
+      removeLocal(`ircord.${auth.account?.id}.${note}`)
     noteNewDevices(own)
     await refreshGroups()
     await refreshGroupViews()
     await refreshPins()
-    void refreshWraps().then(() => readRecord().catch(() => {}))
+    void refreshWraps().then(() =>
+      readRecord()
+        .then(() => recordListStale && scheduleRecord())
+        .catch(() => {}),
+    )
     void sync()
   }
 
@@ -422,107 +439,41 @@ export const useE2eeStore = defineStore('e2ee', () => {
   }
 
   /**
-   * On a device that holds the identity key: signs the account's current devices and publishes
-   * the list, so other people refuse a signed-out device that a server shows them again. The
-   * counter only goes up; an unchanged list is not published again. Several devices hold the key,
-   * so they converge (wire.md 3.3): signing records nothing, the device records a list only by
-   * checking the one the server kept, and when the server refuses its list it reads the newest
-   * one and signs again on top. A device that a list named and the newest one no longer names was
-   * signed out, and signs nothing.
-   *
-   * The list follows the newest checked list, not the server's directory (nextDeviceList): a
-   * server that lists a signed-out device again must not get it signed back in, because members
-   * let every listed device into their conversations (wire.md 7.4.5).
+   * Signs and publishes this account's device list (wire.md 3.3), so that other people's devices
+   * refuse a signed-out device a server shows them again. The core decides what the list says
+   * (`nextDeviceList`): it builds on the newest list it checked, never on the server's directory
+   * alone, and signs nothing when the server withholds a list, shows an older one or another
+   * account's. Several devices hold the identity key, so they converge: when the server refuses
+   * the counter, this device reads the newest list and asks again; after an upload it reads the
+   * list back, which records it. Every certified device that holds the identity key publishes,
+   * whatever the server's capabilities, because other people's devices add nothing of an account
+   * that never published a list. At most four uploads are tried; the read-back follows each.
    */
   async function publishDeviceList() {
-    if (!acrossServers.value || !info.value.holdsIdentity || !info.value.certified) return
-    const self = info.value.deviceId!
-    for (let attempt = 0; attempt < 3; attempt++) {
+    if (!info.value.holdsIdentity || !info.value.certified) return
+    for (let uploads = 0; ;) {
       const own = await apiClient().e2eeOwnDirectory()
-      const directoryIds = own.devices.map((d) => d.deviceId)
-      // A list that does not check (an older one than this device saw, say) counts as none.
-      const current = own.deviceList
-        ? await call<{ devices: string[] }>(
-            'checkDeviceList',
-            fromBase64(own.deviceList.list),
-          ).catch(() => undefined)
-        : undefined
-      if (current) noteChecked(current.devices)
-      const ids = nextDeviceList(
-        deviceListInputs({
-          checked: current?.devices,
-          directory: directoryIds,
-          self,
-          local: {
-            sawList: sawList(),
-            wasListed: wasListed(),
-            wasRegistered: wasRegistered(),
-            approved: approvedPending(),
-          },
-        }),
+      directory.value = own
+      const step = await call<
+        | { step: 'publish'; list: Uint8Array; counter: number }
+        | { step: 'current' | 'signed-out' | 'not-yet' }
+        | { step: 'held'; reason: ListRefusal }
+      >('nextDeviceList', ownDirectoryAnswer(own))
+      noteHeld(
+        account.value,
+        step.step === 'held' ? { state: 'refused', reason: step.reason } : undefined,
       )
-      if (!ids) return
-      if (current && [...current.devices].map(fold).sort().join() === ids.join()) return
-      const list = await call<Uint8Array>('signDeviceList', ids)
+      if (step.step !== 'publish' || uploads++ >= 4) return
       try {
-        await apiClient().e2eePutDeviceList(toBase64(list), encodedCounter(list))
+        await apiClient().e2eePutDeviceList(toBase64(step.list), step.counter)
       } catch (error) {
         // Another device of the account signed the same counter first: start again on top of it.
         if (status409(error)) continue
         throw error
       }
-      const kept = (await apiClient().e2eeOwnDirectory()).deviceList
-      if (kept)
-        await call<{ devices: string[] }>('checkDeviceList', fromBase64(kept.list))
-          .then((checked) => noteChecked(checked.devices))
-          .catch(() => {})
-      return
+      // A newer list goes into the account record too, so a device a passkey adds starts there.
+      scheduleRecord()
     }
-  }
-  const fold = (id: string) => id.toLowerCase()
-  /** Whether a device list this device checked named it, so a newer one without it signed it out. */
-  const listedKey = () => `ircord.${auth.account?.id}.e2ee-listed`
-  const wasListed = () =>
-    readLocal(listedKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
-  /** Whether this device checked a list of its account, so a missing one is being withheld. */
-  const seenKey = () => `ircord.${auth.account?.id}.e2ee-seen-list`
-  const sawList = () =>
-    readLocal(seenKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
-  /**
-   * Devices this device approved with a code that no checked list names yet, for a day at most,
-   * kept for this device only (a fresh start makes another).
-   */
-  const approvedKey = () => `ircord.${auth.account?.id}.e2ee-approved`
-  type Approval = { deviceId: string; at: number }
-  const approvals = (named?: ReadonlySet<string>) =>
-    pendingApprovals(
-      noteFor<Approval[]>(
-        readLocal(approvedKey(), (v) => v),
-        info.value.deviceId,
-        [],
-      ),
-      Date.now(),
-      named,
-    )
-  const saveApprovals = (value: Approval[]) =>
-    writeLocal(approvedKey(), { device: info.value.deviceId, value })
-  const approvedPending = () => approvals().map((a) => a.deviceId)
-  function noteChecked(devices: string[]) {
-    const self = info.value.deviceId!
-    writeLocal(seenKey(), self)
-    const named = new Set(devices.map(fold))
-    if (named.has(fold(self))) writeLocal(listedKey(), self)
-    saveApprovals(approvals(named))
-  }
-  function noteApproved(deviceId: string) {
-    saveApprovals([
-      ...approvals().filter((a) => a.deviceId !== deviceId),
-      { deviceId, at: Date.now() },
-    ])
-  }
-  /** A removed device is no longer vouched for. */
-  function forgetApproval(deviceId: string) {
-    saveApprovals(approvals().filter((a) => fold(a.deviceId) !== fold(deviceId)))
   }
   /** Whether this device's directory entry was published once (so a missing one was removed). */
   const registeredKey = () => `ircord.${auth.account?.id}.e2ee-registered`
@@ -594,10 +545,9 @@ export const useE2eeStore = defineStore('e2ee', () => {
     for (const dm of dms) await (chats[dm.groupId] ? catchUpChat(dm.groupId) : catchUp(dm.groupId))
     for (const id of Object.keys(groups)) if (chats[id]) await catchUpChat(id)
     await reconcileChats()
-    await letInListedDevices(dms)
+    await admitAll(dms)
     // Another device may have let a passkey add devices: the record then follows changes here.
     if (info.value.holdsIdentity) await refreshWraps()
-    await removeSignedOutDevices([...dms, ...Object.keys(groups).map((groupId) => ({ groupId }))])
     await tendGroups()
     await topUp()
     await publishDeviceList().catch(() => {})
@@ -930,13 +880,17 @@ export const useE2eeStore = defineStore('e2ee', () => {
       // above settled it; a post that failed waits below until its commit settles.
       await call('discardCommit', groupId).catch(() => {})
       const change = await make()
+      // A commit that adds devices names the accounts it adds, as the devices' certificates do.
+      const added = change.added
+        ? [...new Set(change.added.map((d) => d.account))]
+        : (meta.added ?? [])
       let result: Awaited<ReturnType<ReturnType<typeof apiClient>['e2eePostChatCommit']>>
       try {
         result = await apiClient().e2eePostChatCommit(serverId, {
           epoch: change.epoch,
           commit: toBase64(change.commit),
-          ...(change.welcome && meta.added?.length && { welcome: toBase64(change.welcome) }),
-          ...(meta.added?.length && { added: meta.added }),
+          ...(change.welcome && added.length && { welcome: toBase64(change.welcome) }),
+          ...(added.length && { added }),
           ...(meta.removed?.length && { removed: meta.removed }),
           ...(meta.admins?.length && { admins: meta.admins }),
           ...(meta.members?.length && { members: meta.members }),
@@ -956,7 +910,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
       if (!merged) continue
       for (const warning of result.warnings) chat.notify(warning, { error: true })
       // The server sends the Welcome and changes channel rights only for a commit it saw win.
-      if (!result.accepted && meta.added?.length)
+      if (!result.accepted && added.length)
         chat.notify(t('encryption.group.welcomeNotSent'), { error: true })
       client?.announce('groups')
       return true
@@ -966,8 +920,9 @@ export const useE2eeStore = defineStore('e2ee', () => {
 
   /**
    * Chores of a group member: answering rejoin requests (the account's own devices at once, an
-   * admin after a pause), removing people who declined or left (admins), and removing devices
-   * that an account's newest signed device list no longer names.
+   * admin after a pause), removing people who declined or left (admins), and adding pending
+   * people whose keys appeared. Devices a list added or dropped are the admission pass's
+   * (`admitAll`).
    */
   async function tendGroups() {
     for (const [groupId, view] of Object.entries(groups)) {
@@ -1012,59 +967,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         }).catch(() => {})
     }
     await addAllPending()
-    await checkDeviceLists()
   }
-
-  /** When each account's directory was last checked for a newer device list or identity. */
-  const listChecked = new Map<string, number>()
-  async function checkDeviceLists() {
-    const people = new Map<string, string>()
-    for (const v of Object.values(groups))
-      for (const m of v.members)
-        if (!sameAccount(m.account, account.value)) people.set(m.account.toLowerCase(), m.account)
-    for (const [key, person] of people) {
-      if (Date.now() - (listChecked.get(key) ?? 0) < 5 * 60_000) continue
-      listChecked.set(key, Date.now())
-      const dir = await apiClient()
-        .e2eeAccount(person)
-        .catch(() => undefined)
-      if (!dir) continue
-      try {
-        const trust = await call<string>('pinIdentity', person, fromBase64(dir.identityKey))
-        pins[person] = { verified: trust === 'verified' }
-      } catch (error) {
-        if (error instanceof E2eeError && error.code === 'identity-changed')
-          await noteIdentityChange(error)
-        continue
-      }
-      if (!dir.deviceList) continue
-      const checked = await call<{ devices: string[] }>(
-        'checkDeviceList',
-        fromBase64(dir.deviceList.list),
-      ).catch(() => undefined)
-      if (!checked) continue
-      for (const [groupId, view] of Object.entries(groups)) {
-        if (!chats[groupId] || fellOut[groupId] || !isGroupAdmin(view, account.value)) continue
-        // The person's own devices remove a signed-out device first. An admin steps in only
-        // when the list still leaves it out a while later, so a device approved just before its
-        // list was published is not removed.
-        const stale = staleDevices(view, person, checked.devices).filter((d) => {
-          const key = `${groupId}:${d.deviceId}`
-          const since = staleSince.get(key) ?? Date.now()
-          staleSince.set(key, since)
-          return Date.now() - since > STALE_GRACE
-        })
-        if (stale.length) {
-          listChecked.delete(key)
-          await commitChat(groupId, () => call<Change>('removeDevices', groupId, stale)).catch(
-            () => {},
-          )
-        } else if (staleDevices(view, person, checked.devices).length) listChecked.delete(key)
-      }
-    }
-  }
-  /** When an admin's device first saw another account's device left out of its list. */
-  const staleSince = new Map<string, number>()
 
   /** The server says an encrypted chat changed: sync now instead of at the next poll. */
   let changeTimer: ReturnType<typeof setTimeout> | undefined
@@ -1076,9 +979,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
       return
     }
     if (change.account) {
-      listChecked.delete(change.account.toLowerCase())
       checkedPeers.delete(change.account)
-      listsRead.delete(change.account.toLowerCase())
+      answersRead.delete(change.account.toLowerCase())
     }
     clearTimeout(changeTimer)
     changeTimer = setTimeout(() => {
@@ -1152,20 +1054,18 @@ export const useE2eeStore = defineStore('e2ee', () => {
     }
   }
 
-  /** Posts a commit this device made, and merges it, or drops it when another commit won. */
-  async function commitChange(
-    groupId: string,
-    make: () => Promise<Change>,
-    welcomeFor: { account: string; deviceId: string }[] = [],
-  ) {
+  /**
+   * Posts a commit this device made, and merges it, or drops it when another commit won. A commit
+   * that adds devices sends the Welcome to the devices the core added, as their certificates name
+   * them, never to a label the server put on a key package.
+   */
+  async function commitChange(groupId: string, make: () => Promise<Change>) {
     // A chat carried over IRC: the Welcome goes to each added account's server.
-    if (chats[groupId])
-      return commitChat(groupId, make, {
-        added: [...new Set(welcomeFor.map((d) => d.account))],
-      })
+    if (chats[groupId]) return commitChat(groupId, make)
     if (!(await settlePending(groupId))) return false
     for (let attempt = 0; attempt < 3; attempt++) {
       const change = await make()
+      const welcomeFor = change.added ?? []
       const commit = toBase64(change.commit)
       writeLocal(pendingKey(groupId), { epoch: change.epoch, commit })
       try {
@@ -1193,27 +1093,6 @@ export const useE2eeStore = defineStore('e2ee', () => {
       return true
     }
     return false
-  }
-
-  /** Removes this account's devices that left the key directory from every group. */
-  async function removeSignedOutDevices(groups: { groupId: string }[]) {
-    const own = await apiClient().e2eeOwnDirectory()
-    directory.value = own
-    noteNewDevices(own)
-    const listed = new Set(own.devices.map((d) => d.deviceId))
-    for (const group of groups) {
-      const members = await call<{ account: string; deviceId: string }[]>('members', group.groupId)
-      const gone = members.filter(
-        (m) =>
-          m.account === account.value &&
-          m.deviceId !== info.value.deviceId &&
-          !listed.has(m.deviceId),
-      )
-      if (gone.length)
-        await commitChange(group.groupId, () => call('removeDevices', group.groupId, gone)).catch(
-          () => {},
-        )
-    }
   }
 
   async function topUp() {
@@ -1508,28 +1387,39 @@ export const useE2eeStore = defineStore('e2ee', () => {
   }
 
   /**
-   * Reads a person's directory and pins their identity key on first sight. Throws a readable
-   * Error when their keys changed since and the change waits for acknowledgment.
+   * The readable Error for a core call that met a person's new identity key, or could add none of
+   * their devices (`not-admitted`): the change waits for acknowledgment, their device list could
+   * not be verified, they never published one, their server did not answer, or no device of
+   * theirs offered a key package. Other errors come back as they are.
    */
-  async function pinPerson(person: string, name = person) {
-    const dir = await apiClient().e2eeAccount(person)
-    try {
-      const trust = await call<string>('pinIdentity', person, fromBase64(dir.identityKey))
-      pins[person] = { verified: trust === 'verified' }
-    } catch (error) {
-      if (error instanceof E2eeError && error.code === 'identity-changed') {
-        await noteIdentityChange(error)
-        throw new Error(t('encryption.reset.acknowledgeFirst', { name }), { cause: error })
-      }
-      throw error
+  async function admissionError(error: unknown, person: string, name = person) {
+    if (!(error instanceof E2eeError)) return error
+    if (error.code === 'identity-changed') {
+      await noteIdentityChange(error)
+      return new Error(t('encryption.reset.acknowledgeFirst', { name }), { cause: error })
     }
-    return dir
+    if (error.code !== 'not-admitted') return error
+    for (const a of error.admissions ?? []) noteHeld(a.account, a.list)
+    const reason = notAdmittedReason(error.admissions, person)
+    if (reason === 'list')
+      return new Error(t('encryption.blocked.listUnverified', { name }), { cause: error })
+    if (reason === 'unpublished')
+      return new Error(t('encryption.blocked.listMissing', { name }), { cause: error })
+    if (reason === 'unanswered')
+      return new Error(t('encryption.blocked.peerNoAnswer', { name }), { cause: error })
+    return new Error(keysMissingText(person, name), { cause: error })
   }
 
-  /** Claims one key package for each of this account's other devices. */
-  async function claimOwnDevices() {
-    const ours = await apiClient().e2eeClaim(account.value)
-    return ours.items.filter((i) => i.deviceId !== info.value.deviceId)
+  /** The server's claim of one key package for each device of this account, for the core. */
+  async function ownClaim() {
+    return claimAnswer(await claimKeys(account.value).catch(() => undefined))
+  }
+
+  /** Records a person's trust after the core pinned them, for the lock and the panel. */
+  async function notePin(person: string) {
+    pins[person] = {
+      verified: (await call<{ verified: boolean } | undefined>('pin', person))?.verified ?? false,
+    }
   }
 
   /**
@@ -1540,14 +1430,18 @@ export const useE2eeStore = defineStore('e2ee', () => {
   async function startChat(
     c: Conversation,
     peer: string,
-    theirs: { keyPackage: string }[],
-    own: { keyPackage: string }[],
+    name: string,
+    theirs: AccountAnswer | null,
+    own: AccountAnswer | null,
   ) {
     const started = await call<{ groupId: string; welcome: Uint8Array }>(
       'startDm',
       peer,
-      [...theirs, ...own].map((i) => fromBase64(i.keyPackage)),
-    )
+      theirs,
+      own,
+    ).catch(async (error) => {
+      throw await admissionError(error, peer, name)
+    })
     const previous = conversations[c.id]
     try {
       const created = await apiClient().e2eeCreateChat({
@@ -1574,6 +1468,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
       transport: 'irc',
     })
     await refreshGroups()
+    await notePin(peer)
   }
 
   /** Turns on encryption in a direct conversation. Throws an Error with a readable message. */
@@ -1588,28 +1483,29 @@ export const useE2eeStore = defineStore('e2ee', () => {
     const name = chat.directPartner(c)?.nick ?? c.name
     if (!(await checkPeerKeys(peer))) throw new Error(keysMissingText(peer, name))
     await flow(async () => {
-      await pinPerson(peer, name)
-      const theirs = await apiClient().e2eeClaim(peer)
-      const own = await claimOwnDevices()
+      // The core decides which of these devices join (wire.md 7.4.5), from the claims as the
+      // server returned them, and pins the person at first contact.
+      const theirs = claimAnswer(await claimKeys(peer))
+      const own = await ownClaim()
       if (acrossServers.value) {
-        await startChat(c, peer, theirs.items, own)
+        await startChat(c, peer, name, theirs, own)
         return
       }
-      const started = await call<{ groupId: string; welcome: Uint8Array; groupInfo?: Uint8Array }>(
-        'startDm',
-        peer,
-        [...theirs.items, ...own].map((i) => fromBase64(i.keyPackage)),
-      )
+      const started = await call<{
+        groupId: string
+        welcome: Uint8Array
+        groupInfo?: Uint8Array
+        added: DeviceRef[]
+      }>('startDm', peer, theirs, own).catch(async (error) => {
+        throw await admissionError(error, peer, name)
+      })
       try {
         await apiClient().e2eeCreateGroup({
           groupId: started.groupId,
           members: [account.value, peer],
           epoch: await call<number>('epoch', started.groupId),
           ...(started.groupInfo && { groupInfo: toBase64(started.groupInfo) }),
-          welcomes: [
-            ...theirs.items.map((i) => ({ account: peer, deviceId: i.deviceId })),
-            ...own.map((i) => ({ account: account.value, deviceId: i.deviceId })),
-          ].map((d) => ({ ...d, welcome: toBase64(started.welcome) })),
+          welcomes: started.added.map((d) => ({ ...d, welcome: toBase64(started.welcome) })),
         })
       } catch (error) {
         await call('forgetGroup', started.groupId).catch(() => {})
@@ -1628,9 +1524,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         by: account.value,
         at: Date.now(),
       })
-      pins[peer] = {
-        verified: (await call<{ verified: boolean } | undefined>('pin', peer))?.verified ?? false,
-      }
+      await notePin(peer)
     })
     await sendPayload(c.id, { v: 1, id: newPayloadId(), t: 'control', op: 'encryption-on' })
   }
@@ -2140,20 +2034,33 @@ export const useE2eeStore = defineStore('e2ee', () => {
     })
   }
 
-  /** Claims one key package per device of each person, after pinning their identity. */
+  /**
+   * Claims one key package per device of each person, as the server answers, for the core to
+   * decide on. The account the core is asked about is the one picked: the server's spelling is
+   * taken only when it is the same account, so a claim for one person never stands for another.
+   */
   async function claimPeople(people: string[]) {
-    const packages: Uint8Array[] = []
-    const accounts: string[] = []
+    const answers: { account: string; answer: AccountAnswer | null }[] = []
     for (const person of people) {
       if (!(await checkPeerKeys(person))) throw new Error(keysMissingText(person, person))
-      await pinPerson(person)
-      const claim = await apiClient().e2eeClaim(person)
-      if (!claim.items.length) throw new Error(keysMissingText(person, person))
-      packages.push(...claim.items.map((i) => fromBase64(i.keyPackage)))
-      accounts.push(claim.account)
+      const claim = await claimKeys(person)
+      const same = sameAccount(claim.account, person)
+      answers.push({
+        account: same ? claim.account : person,
+        answer: same ? claimAnswer(claim) : null,
+      })
     }
-    return { packages, accounts }
+    return answers
   }
+  /** The first account a `not-admitted` error could add nothing of, to name in its message. */
+  const firstHeld = (error: unknown, fallback: string) =>
+    (error instanceof E2eeError &&
+      error.admissions?.find((a) => !sameAccount(a.account, account.value) && !a.ready.length)
+        ?.account) ||
+    fallback
+  /** The accounts a commit added, from the devices the core added. */
+  const addedAccounts = (added: readonly DeviceRef[]) =>
+    [...new Set(added.map((d) => d.account))].filter((a) => !sameAccount(a, account.value))
 
   /**
    * Creates an encrypted group with a title and people (their accounts). The server registers the
@@ -2186,14 +2093,22 @@ export const useE2eeStore = defineStore('e2ee', () => {
     }
     const ready = wanted.filter((p) => !waiting.includes(p))
     if (!ready.length) throw new Error(t('encryption.group.needReadyPerson'))
+    const heldOut: string[] = []
     const id = await flow(async () => {
-      const { packages, accounts } = await claimPeople(ready)
-      const own = await claimOwnDevices()
-      const created = await call<{ groupId: string; welcome: Uint8Array }>(
+      const people = await claimPeople(ready)
+      const own = await ownClaim()
+      const created = await call<{ groupId: string; welcome: Uint8Array; added: DeviceRef[] }>(
         'createGroup',
         title.trim(),
-        [...packages, ...own.map((i) => fromBase64(i.keyPackage))],
-      )
+        people,
+        own,
+      ).catch(async (error) => {
+        throw await admissionError(error, firstHeld(error, ready[0]!))
+      })
+      const accounts = addedAccounts(created.added)
+      // The core left out a person none of whose devices it could verify: the group starts
+      // without them, and says so.
+      heldOut.push(...ready.filter((p) => !accounts.some((a) => sameAccount(a, p))))
       let answer: Awaited<ReturnType<ReturnType<typeof apiClient>['e2eeCreateChat']>>
       try {
         answer = await apiClient().e2eeCreateChat({
@@ -2224,6 +2139,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
       if (id && !(await saveGroupRecord(id, created.groupId, account.value))) return ''
       return id
     })
+    if (heldOut.length)
+      chat.notify(t('encryption.group.heldOut', { names: heldOut.join(', ') }), { error: true })
     if (id && waiting.length) {
       await saveConversation({ ...conversations[id]!, pending: waiting })
       // Only that they were invited: never the group's title or its people.
@@ -2280,11 +2197,14 @@ export const useE2eeStore = defineStore('e2ee', () => {
       if (Date.now() - (pendingChecked.get(key) ?? 0) < 60_000) continue
       pendingChecked.set(key, Date.now())
       if (!(await checkPeerKeys(person))) continue
+      // Nothing is claimed while the person's device list cannot be verified.
+      if ((await admission(person))?.list.state !== 'checked') continue
       // A full group waits until someone leaves.
       if (view.members.length + 1 > GROUP_MAX_ACCOUNTS) break
       // Keys that cannot be claimed yet, or someone who changed the group at the same time:
       // the person stays pending for the next check.
-      if (await addPeopleNow(record.groupId, [person]).catch(() => false)) done.push(person)
+      const added = await addPeopleNow(record.groupId, [person]).catch(() => undefined)
+      if (added?.some((a) => sameAccount(a, person))) done.push(person)
     }
     if (!done.length) return
     const current = conversations[conversationId]
@@ -2336,26 +2256,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * invitation. The server hands them the Welcome.
    */
   async function addMissingOwnDevices(groupId: string) {
-    const members = await call<DeviceRef[]>('members', groupId)
-    const own = await apiClient().e2eeOwnDirectory()
-    const missing = (deviceId: string) =>
-      deviceId !== info.value.deviceId &&
-      !members.some((m) => sameAccount(m.account, account.value) && m.deviceId === deviceId)
-    if (!own.devices.some((d) => missing(d.deviceId) && d.keyPackages > 0)) return
-    const items = (await apiClient().e2eeClaim(account.value)).items.filter((i) =>
-      missing(i.deviceId),
-    )
-    if (!items.length) return
-    await commitChat(
-      groupId,
-      () =>
-        call<Change>(
-          'addDevices',
-          groupId,
-          items.map((i) => fromBase64(i.keyPackage)),
-        ),
-      { added: [account.value] },
-    )
+    await admitAccount(account.value, { only: groupId })
   }
 
   /** Declines an invitation: the inviter's client removes this account from the group. */
@@ -2389,16 +2290,31 @@ export const useE2eeStore = defineStore('e2ee', () => {
     )
     if (view.members.length + pending.length + wanted.length > GROUP_MAX_ACCOUNTS)
       throw new Error(t('encryption.group.tooMany', { count: GROUP_MAX_ACCOUNTS }))
-    await flow(async () => {
-      if (!(await addPeopleNow(groupId, wanted))) throw new Error(t('encryption.group.busy'))
+    const added = await flow(async () => {
+      const done = await addPeopleNow(groupId, wanted)
+      if (!done) throw new Error(t('encryption.group.busy'))
+      return done
     })
+    // The core left out a person none of whose devices it could verify.
+    const heldOut = wanted.filter((p) => !added.some((a) => sameAccount(a, p)))
+    if (heldOut.length)
+      chat.notify(t('encryption.group.heldOut', { names: heldOut.join(', ') }), { error: true })
   }
-  /** Claims the people's keys and commits adding them, inside `flow`. */
+  /**
+   * Claims the people's keys and commits adding the devices the core lets in, inside `flow`.
+   * Returns the accounts added, or undefined when the commit lost to others three times.
+   */
   async function addPeopleNow(groupId: string, people: string[]) {
-    const { packages, accounts } = await claimPeople(people)
-    return commitChat(groupId, () => call<Change>('addDevices', groupId, packages), {
-      added: accounts,
+    const answers = await claimPeople(people)
+    let added: DeviceRef[] = []
+    const ok = await commitChat(groupId, async () => {
+      const change = await call<Change>('addDevices', groupId, answers).catch(async (error) => {
+        throw await admissionError(error, firstHeld(error, people[0]!))
+      })
+      added = change.added ?? []
+      return change
     })
+    return ok ? addedAccounts(added) : undefined
   }
 
   /** Removes a person from a group (an admin): their devices can read nothing sent after. */
@@ -2456,18 +2372,14 @@ export const useE2eeStore = defineStore('e2ee', () => {
         await noteMark(notice.account)
         client?.announce('notices')
       }
-      const claim = await apiClient().e2eeClaim(person)
+      const [answer] = await claimPeople([person])
       if (
-        !(await commitChat(
-          groupId,
-          () =>
-            call<Change>(
-              'letBackIn',
-              groupId,
-              person,
-              claim.items.map((i) => fromBase64(i.keyPackage)),
-            ),
-          { added: [person] },
+        !(await commitChat(groupId, () =>
+          call<Change>('letBackIn', groupId, answer!.account, answer!.answer).catch(
+            async (error) => {
+              throw await admissionError(error, person)
+            },
+          ),
         ))
       )
         throw new Error(t('encryption.group.busy'))
@@ -2585,6 +2497,11 @@ export const useE2eeStore = defineStore('e2ee', () => {
             info.value = await call<E2eeStatus>('installIdentity', fromBase64(identity)).catch(
               () => info.value,
             )
+          // The approver's newest own list, before any list the server shows: a list older than
+          // it is refused. Without it, this device takes only a list that names it.
+          const deviceList = (answer as { deviceList?: unknown }).deviceList
+          if (typeof deviceList === 'string')
+            await call('anchorDeviceList', fromBase64(deviceList)).catch(() => {})
           noteAddedWith('code')
           try {
             await registerDevice()
@@ -2678,6 +2595,9 @@ export const useE2eeStore = defineStore('e2ee', () => {
     const identity = info.value.holdsIdentity
       ? await call<Uint8Array>('sealIdentityFor', found.request)
       : undefined
+    // The newest own list this device checked: the new device starts from it, so a server cannot
+    // show it an older list that still names a signed-out device (wire.md 3.3).
+    const deviceList = await call<Uint8Array | undefined>('ownDeviceList')
     const sealed = await sealHandover(code, {
       certificate: toBase64(certificate),
       ...(identity && { identity: toBase64(identity) }),
@@ -2686,10 +2606,10 @@ export const useE2eeStore = defineStore('e2ee', () => {
         const { letIn: _letIn, ...rest } = toRaw(c)
         return rest
       }),
+      ...(deviceList && { deviceList: toBase64(deviceList) }),
     })
+    // The core vouches for it (certifyDevice): the next device list this device signs names it.
     knowDevice(deviceId)
-    // This device vouches for it: the next device list it signs names it.
-    noteApproved(deviceId)
     await apiClient().e2eeRelay({
       fromDevice: info.value.deviceId!,
       toDevice: deviceId,
@@ -2706,42 +2626,23 @@ export const useE2eeStore = defineStore('e2ee', () => {
       if (own.devices.some((d) => d.deviceId === request.deviceId && d.keyPackages > 0)) break
       await new Promise((resolve) => setTimeout(resolve, 2000))
     }
-    // The signed list names the new device before any group adds it, so no admin elsewhere
-    // takes it for a signed-out one.
+    // The signed list names the new device first: the core adds only devices a checked list
+    // names, here and on everyone else's devices.
     await publishDeviceList().catch(() => {})
-    await addOwnDevice(request.deviceId)
+    await addOwnDevice()
     await flow(() =>
       writeRecord([{ deviceId: request.deviceId, added: 'code', at: Date.now() }]),
     ).catch(() => {})
   }
 
   /**
-   * Adds one of this account's devices to every group this device is in. In a chat carried over
-   * IRC, the server hands the Welcome to the account's devices itself. Invitations not yet
-   * accepted are left out: accepting one adds the account's missing devices.
+   * Adds this account's listed devices to every conversation this device is in that lacks them,
+   * such as the device just approved. In a chat carried over IRC, the server hands the Welcome
+   * to the account's devices itself. Invitations not yet accepted are left out: accepting one
+   * adds the account's missing devices.
    */
-  async function addOwnDevice(deviceId: string) {
-    await flow(async () => {
-      const list = await call<{ groupId: string }[]>('coreConversations')
-      for (const group of list) {
-        const c = chats[group.groupId]
-        if (c && (c.state !== 'joined' || fellOut[group.groupId])) continue
-        const members = await call<{ account: string; deviceId: string }[]>(
-          'members',
-          group.groupId,
-        )
-        if (members.some((m) => m.deviceId === deviceId && m.account === account.value)) continue
-        // Each group needs its own single-use key package.
-        const claim = await apiClient().e2eeClaim(account.value)
-        const item = claim.items.find((i) => i.deviceId === deviceId)
-        if (!item) continue
-        await commitChange(
-          group.groupId,
-          () => call('addDevices', group.groupId, [fromBase64(item.keyPackage)]),
-          [{ account: account.value, deviceId }],
-        ).catch(() => {})
-      }
-    })
+  async function addOwnDevice() {
+    await flow(() => admitAccount(account.value))
   }
 
   // ---- Adding devices with a passkey (ircord/issues#236, wire.md section 12) ------------------
@@ -2818,8 +2719,14 @@ export const useE2eeStore = defineStore('e2ee', () => {
       return {}
     }
     try {
-      const opened = await call<{ json: string }>('openAccountRecord', fromBase64(stored.record))
+      const opened = await call<{ json: string; listStale: boolean }>(
+        'openAccountRecord',
+        fromBase64(stored.record),
+      )
       accountRecord.value = parseRecord(opened.json)
+      // The record carries an older device list than this device checked, or none: the next
+      // write seals it again, so a device a passkey adds starts from the newest list.
+      recordListStale = opened.listStale
       return accountRecord.value
     } catch {
       // An older record than one this device opened, or another identity's: not written over.
@@ -2874,6 +2781,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
     return out
   }
 
+  /** The server's record carries an older device list than this device checked. */
+  let recordListStale = false
   /** The record no longer fits the core's limit even after pruning: Settings says so. */
   const recordTooLarge = ref(false)
 
@@ -2903,7 +2812,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
         current: directory.value?.devices.map((d) => d.deviceId),
         now: Date.now(),
       })
-      if (!fresh && sameRecord(merged, server)) {
+      // The core puts its newest checked device list into every record it seals.
+      if (!fresh && sameRecord(merged, server) && !recordListStale) {
         clearMarks(changes)
         return
       }
@@ -2921,8 +2831,12 @@ export const useE2eeStore = defineStore('e2ee', () => {
           record: toBase64(sealed),
         })
         // The counter is remembered only from a record opened as the server's.
-        const opened = await call<{ json: string }>('openAccountRecord', fromBase64(stored.record))
+        const opened = await call<{ json: string; listStale: boolean }>(
+          'openAccountRecord',
+          fromBase64(stored.record),
+        )
         accountRecord.value = parseRecord(opened.json)
+        recordListStale = opened.listStale
         clearMarks(changes)
         return
       } catch (error) {
@@ -3170,8 +3084,10 @@ export const useE2eeStore = defineStore('e2ee', () => {
       if (!own.identity) throw new Error(t('encryption.passkey.wrongAccount'))
       info.value = await open(wrap, fromBase64(own.identity.identityKey))
       noteAddedWith('passkey', passkeyName)
-      await registerDevice()
+      // Opening the record anchors the device list it carries, before this device reads one
+      // from the server or signs its own (wire.md 3.3, 12.4).
       const record = await readRecord()
+      await registerDevice()
       if (record) {
         const { conversations: list, ...rest } = record
         await applyHandover({ ...rest, conversations: list, letIn: true })
@@ -3185,97 +3101,142 @@ export const useE2eeStore = defineStore('e2ee', () => {
   }
 
   /**
-   * The rule for letting a device into conversations (wire.md 7.4.5): when an account's newest
-   * signed device list names a device that a conversation lacks, the account's own devices add it
-   * at once; the other person in a direct chat, or an admin in a group, after a minute. Only a
-   * device the checked list names is added, and the core checks its key package under the pinned
-   * identity key. Runs inside `flow`.
+   * Letting devices into conversations and out of them (wire.md 7.4.5). The core decides, from
+   * the server's answer about each account (`admit`): which devices its newest checked list
+   * names, which conversations of this device lack one or still hold one the list dropped, and
+   * whether this device acts now (the account's own devices at once; the other person in a
+   * direct chat, or a group admin, after a wait the core times). This device only reads, claims
+   * and sends what the core made.
    */
-  const letIn: LetInState = { since: new Map(), failed: new Map() }
-  const listsRead = new Map<string, { at: number; devices?: string[] }>()
+  const letInBackoff = new LetInBackoff()
   /**
-   * The devices an account's newest signed list names, checked. The account's own list is read
-   * once per sync pass; another account's directory may come over IRC from its server, so it is
-   * read every few minutes, or at once when the server says the account changed.
+   * The server's last answer about each account, by folded account. Another account's directory
+   * may come over IRC from its server, so it is read every few minutes, or at once when the
+   * server says the account changed or this device claimed the account's keys. A server that did
+   * not answer is asked again after a minute: reading it can wait for a timeout over IRC, which
+   * would hold up every sync. This account's own directory is read every time.
    */
-  async function listedDevices(person: string) {
+  const answersRead = new Map<string, { at: number; answer: AccountAnswer | null }>()
+  const ANSWER_KEEP = 3 * 60_000
+  const NO_ANSWER_KEEP = 60_000
+  async function readAnswer(person: string) {
     const key = person.toLowerCase()
     const own = sameAccount(person, account.value)
-    const cached = listsRead.get(key)
-    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.devices
-    const dir = own
-      ? await apiClient()
-          .e2eeOwnDirectory()
-          .catch(() => undefined)
-      : await apiClient()
-          .e2eeAccount(person)
-          .catch(() => undefined)
-    let devices: string[] | undefined
-    if (dir?.deviceList)
-      devices = (
-        await call<{ devices: string[] }>('checkDeviceList', fromBase64(dir.deviceList.list)).catch(
-          () => undefined,
-        )
-      )?.devices
-    if (own && devices) noteChecked(devices)
-    listsRead.set(key, { at: Date.now(), devices })
-    return devices
-  }
-  async function letInListedDevices(dms: { groupId: string; peer: string }[]) {
-    if (!acrossServers.value) return
-    const self = info.value.deviceId!
-    // A fresh read of this account's own list for this pass, shared by every conversation.
-    listsRead.delete(account.value.toLowerCase())
-    const targets: { groupId: string; accounts: string[] }[] = []
-    for (const dm of dms) targets.push({ groupId: dm.groupId, accounts: [account.value, dm.peer] })
-    for (const [groupId, view] of Object.entries(groups)) {
-      const others = isGroupAdmin(view, account.value)
-        ? view.members.map((m) => m.account).filter((a) => !sameAccount(a, account.value))
-        : []
-      targets.push({ groupId, accounts: [account.value, ...others] })
-    }
-    for (const { groupId, accounts } of targets) {
-      const c = chats[groupId]
-      if ((c && c.state !== 'joined') || fellOut[groupId]) continue
-      const members = await call<DeviceRef[]>('members', groupId).catch(() => undefined)
-      if (!members) continue
-      for (const person of accounts) {
-        if (!person) continue
-        const listed = await listedDevices(person)
-        if (!listed) continue
-        const own = sameAccount(person, account.value)
-        const due = dueToLetIn(
-          devicesToLetIn(members, person, listed, self),
-          own,
-          letIn,
-          groupId,
-          Date.now(),
-        )
-        if (!due.length) continue
-        const claim = await apiClient()
-          .e2eeClaim(person)
-          .catch(() => undefined)
-        const items = (claim?.items ?? []).filter((i) =>
-          due.some((d) => d.deviceId === i.deviceId.toLowerCase()),
-        )
-        let ok = false
-        if (items.length) {
-          const make = () =>
-            call<Change>(
-              'addDevices',
-              groupId,
-              items.map((i) => fromBase64(i.keyPackage)),
-            )
-          ok = await commitChange(
-            groupId,
-            make,
-            items.map((i) => ({ account: person, deviceId: i.deviceId })),
-          ).catch(() => false)
-        }
-        // A failed add, or a device with no key package to claim, waits before the next try.
-        letInDone(letIn, groupId, due, ok, Date.now())
+    const cached = answersRead.get(key)
+    const keep = cached?.answer ? ANSWER_KEEP : NO_ANSWER_KEEP
+    if (!own && cached && Date.now() - cached.at < keep) return cached.answer
+    let answer: AccountAnswer | null
+    if (own) {
+      const dir = await apiClient()
+        .e2eeOwnDirectory()
+        .catch(() => undefined)
+      if (dir) {
+        directory.value = dir
+        noteNewDevices(dir)
       }
+      answer = ownDirectoryAnswer(dir)
+    } else
+      answer = directoryAnswer(
+        await apiClient()
+          .e2eeAccount(person)
+          .catch(() => undefined),
+      )
+    if (!own) answersRead.set(key, { at: Date.now(), answer })
+    return answer
+  }
+  /**
+   * Claims one key package for each device of an account. The claim carries the account's list,
+   * which the core records when it is newer, so the cached directory answer is read again next:
+   * it may hold an older list now, which the core would refuse as older and hold back.
+   */
+  async function claimKeys(person: string) {
+    answersRead.delete(person.toLowerCase())
+    return apiClient().e2eeClaim(person)
+  }
+
+  /** Accounts whose new devices are on hold, by folded account: their list could not be verified. */
+  const listsHeld = reactive<Record<string, boolean>>({})
+  /**
+   * Notes what the core made of an account's list: a refusal that holds back sets the flag, a
+   * server that did not answer leaves it, and anything else clears it, including `undefined`
+   * (this account's list was taken).
+   */
+  function noteHeld(person: string, list: ListState | undefined) {
+    const key = person.toLowerCase()
+    if (list && holdsBack(list)) listsHeld[key] = true
+    else if (list?.state !== 'refused' || list.reason !== 'unanswered') delete listsHeld[key]
+  }
+  /** The accounts of a conversation, this account included, whose new devices are on hold. */
+  function heldBackIn(conversationId: string) {
+    const record = conversations[conversationId]
+    if (!record?.on) return []
+    const accounts =
+      record.kind === 'group'
+        ? (groups[record.groupId]?.members.map((m) => m.account) ?? [])
+        : [record.peer]
+    const seen = new Set<string>()
+    return [account.value, ...accounts].filter((a) => {
+      const key = a.toLowerCase()
+      if (!a || seen.has(key)) return false
+      seen.add(key)
+      return !!listsHeld[key]
+    })
+  }
+
+  /** The core's decision about an account's devices; notes a hold and an identity change. */
+  async function admission(person: string) {
+    const a = await call<Admission>('admit', person, await readAnswer(person)).catch(
+      () => undefined,
+    )
+    if (!a) return undefined
+    noteHeld(person, a.list)
+    if (a.identityChange) await noteIdentityChange(a.identityChange)
+    else if (a.list.state === 'checked' && !sameAccount(person, account.value) && !pins[person])
+      await notePin(person).catch(() => {})
+    return a
+  }
+
+  /**
+   * Does what the core says about one account's devices: in each conversation where it is due,
+   * removes the devices the account's list dropped and adds the listed devices the conversation
+   * lacks, claiming their key packages. Runs inside `flow`; `only` limits it to one conversation.
+   */
+  async function admitAccount(person: string, options: { only?: string } = {}) {
+    const a = await admission(person)
+    for (const w of a?.work ?? []) {
+      if (options.only && w.groupId !== options.only) continue
+      const c = chats[w.groupId]
+      // An invitation not accepted yet, or a group this device lost step with, waits.
+      if ((c && c.state !== 'joined') || fellOut[w.groupId]) continue
+      if (w.removeDue)
+        await commitChange(w.groupId, () =>
+          call<Change>('removeUnlisted', w.groupId, a!.account),
+        ).catch(() => false)
+      if (!w.addDue || letInBackoff.waiting(w.groupId, a!.account, Date.now())) continue
+      // Each conversation needs its own single-use key packages.
+      const claim = claimAnswer(await claimKeys(person).catch(() => undefined))
+      const ok =
+        !!claim &&
+        (await commitChange(w.groupId, () =>
+          call<Change>('addDevices', w.groupId, [{ account: a!.account, answer: claim }]),
+        ).catch(() => false))
+      // A failed add, or a device with no key package to claim, waits before the next try.
+      letInBackoff.done(w.groupId, a!.account, ok, Date.now())
     }
+  }
+
+  /**
+   * One admission pass over every account in this device's conversations, this account first so
+   * that its own devices act before anyone else's wait runs out. Runs inside `flow`.
+   */
+  async function admitAll(dms: { groupId: string; peer: string }[]) {
+    const people = new Map<string, string>([[account.value.toLowerCase(), account.value]])
+    for (const dm of dms)
+      if (dm.peer && !people.has(dm.peer.toLowerCase())) people.set(dm.peer.toLowerCase(), dm.peer)
+    for (const view of Object.values(groups))
+      for (const m of view.members)
+        if (!people.has(m.account.toLowerCase())) people.set(m.account.toLowerCase(), m.account)
+    for (const person of people.values()) await admitAccount(person).catch(() => {})
   }
 
   /** Whether this device waits for a member to let it into a conversation (wire.md 7.4.5). */
@@ -3305,14 +3266,26 @@ export const useE2eeStore = defineStore('e2ee', () => {
     await start(c)
   }
 
-  /** Removes another device of this account from encryption. */
+  /**
+   * Removes another device of this account from encryption: the core leaves it out of every list
+   * this device signs, the server forgets it, the next list goes out without it, and the
+   * conversations that hold it remove it (`removeUnlisted`, through the admission pass).
+   *
+   * Signing it out in the core comes first and stays: when the server then fails to forget it,
+   * the list and the conversations still leave it out, and the person is told that the server
+   * lists it until they remove it again.
+   */
   async function removeDevice(deviceId: string) {
-    forgetApproval(deviceId)
-    await apiClient().e2eeDeleteDevice(deviceId)
+    await call('signOutDevice', deviceId)
+    const forgotten = await apiClient()
+      .e2eeDeleteDevice(deviceId)
+      .then(() => true)
+      .catch((error) => status404(error))
     await flow(async () => {
-      await removeSignedOutDevices(await call<{ groupId: string }[]>('coreConversations'))
       await publishDeviceList().catch(() => {})
+      await admitAccount(account.value)
     })
+    if (!forgotten) chat.notify(t('encryption.settings.removeNotForgotten'), { error: true })
   }
 
   /**
@@ -3473,6 +3446,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
     dismissDeviceNotice,
     waitingToLetIn: computed(() => waitingToLetIn),
     canStartOver: computed(() => canStartOver),
+    heldBackIn: computed(() => heldBackIn),
     startOver,
     recordTooLarge,
     startFresh,

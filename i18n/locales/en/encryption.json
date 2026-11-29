@@ -15,6 +15,8 @@
       "peerNoKeys": "{name} has not set up encryption yet.",
       "peerNoKeysAcross": "{name} has not set up encryption yet, or their IRCord server does not support encrypted chats with other servers yet.",
       "peerNoAnswer": "{name}'s IRCord server did not answer. Try again later.",
+      "listUnverified": "IRCord could not verify {name}'s list of devices. Try again later.",
+      "listMissing": "{name} has no list of devices yet. Ask them to open an up-to-date IRCord on one of their devices, then try again.",
       "deviceNotReady": "Set up encryption on this device first.",
       "bot": "Bots cannot take part in encrypted chats."
     },
@@ -91,6 +93,8 @@
       "plaintext": "A message arrived without encryption in this encrypted chat. It is marked “Not encrypted”.",
       "approve": "This chat is encrypted. Approve this device to read and send messages here.",
       "approveAction": "Approve this device",
+      "heldBack": "IRCord could not verify {name}'s list of devices. Their new devices are on hold in this chat until it can.",
+      "heldBackOwn": "IRCord could not verify your list of devices. Your new devices are on hold in this chat until it can.",
       "resetElsewhere": "Encryption was reset from another device. This device cannot read new encrypted messages until it is approved again."
     },
     "settings": {
@@ -117,6 +121,7 @@
       "remove": "Remove",
       "removeTitle": "Remove {name}?",
       "removeBody": "It can no longer read new encrypted messages. Messages it already has stay on it.",
+      "removeNotForgotten": "The device can no longer read new encrypted messages, but the server could not remove it from your devices. Remove it again.",
       "approveDevice": "Approve a device",
       "approveHelp": "Sign in on the new device and open Settings → Encryption there. Then scan its code here.",
       "approveNeedsIdentity": "This device was approved without your identity key, so it cannot approve other devices. Approve new devices from another of your devices.",
@@ -181,6 +186,7 @@
       "pendingHelp": "Invited before they set up encryption. They join automatically once they do.",
       "pendingStalled": "Invited before they set up encryption. You can no longer add people to this group, so they will not join on their own. Cancel the invitation, or ask an admin to add them.",
       "pendingNotSent": "Not online, so they did not get your message: {names}. They join once they set up encryption.",
+      "heldOut": "Could not add {names}: IRCord could not verify their devices. Try adding them again later.",
       "unknownAccount": "No account named “{name}” was found on this network. Check the spelling.",
       "cancelPending": "Cancel invitation",
       "cancelPendingFor": "Cancel the invitation for {name}",
