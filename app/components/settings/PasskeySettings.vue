@@ -29,7 +29,10 @@ const details = (passkey: Passkey) =>
       ? t('passkeys.lastUsed', { date: date(passkey.lastUsedAt) })
       : t('passkeys.neverUsed'),
     ...(passkey.synced ? [t('passkeys.synced')] : []),
+    ...(passkey.encryption ? [t('passkeys.encryption')] : []),
   ].join(' · ')
+const e2ee = useE2eeStore()
+const encryption = usePasskeyEncryption()
 
 /** Runs one passkey action; a string it resolves with is shown as the result. */
 async function run(action: () => Promise<unknown>) {
@@ -69,7 +72,23 @@ const add = () =>
       confirm: t('common.save'),
     })
     const saved = await created.save(passkeyName(name?.trim() ?? '') || fallback)
-    return t('passkeys.addedNotice', { name: saved.name })
+    const added = t('passkeys.addedNotice', { name: saved.name })
+    // Offered once, right after: letting the new passkey add devices to encrypted chats. The
+    // creation's secret saves a second prompt when the authenticator gave one.
+    if (!encryption.canTurnOn.value) return added
+    void queryCache.invalidateQueries({ key: passkeysQuery.key }).catch(() => {})
+    if (!e2ee.wraps) await e2ee.refreshWraps()
+    if (!e2ee.wraps?.rpId) return added
+    try {
+      const turned = await encryption.turnOn(saved, {
+        secret: created.secret,
+        credentialId: created.credentialId,
+      })
+      return turned ? `${added} ${turned}` : added
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+      return added
+    }
   })
 
 const rename = (passkey: Passkey) =>
@@ -87,13 +106,16 @@ const rename = (passkey: Passkey) =>
 const remove = (passkey: Passkey) =>
   run(async () => {
     const last = passkeys.value.length === 1
+    const body = t(last ? 'passkeys.remove.lastBody' : 'passkeys.remove.body')
     const ok = await confirm({
       title: t('passkeys.remove.title', { name: passkey.name }),
-      body: t(last ? 'passkeys.remove.lastBody' : 'passkeys.remove.body'),
+      // Its wrap of the identity key goes with it (the same row on the server).
+      body: passkey.encryption ? `${body} ${t('passkeys.remove.encryptionBody')}` : body,
       confirm: t('common.remove'),
       danger: true,
     })
     if (!ok) return
+    if (passkey.encryption) e2ee.forgetPasskey(passkey.id)
     try {
       await apiClient().removePasskey(passkey.id)
     } catch (e) {

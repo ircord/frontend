@@ -667,6 +667,29 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
       ),
     e2eePutDeviceList: (list: string, counter: number) =>
       read(client.PUT('/api/v1/e2ee/device-list', { body: { list, counter } })),
+    // Adding a device with a passkey (ircord/issues#236): wraps of the identity key and the
+    // account record, both sealed by the client.
+    e2eePasskeyWraps: () => read(client.GET('/api/v1/e2ee/passkey-wraps')),
+    e2eePasskeyWrap: (passkeyId: string) =>
+      read(
+        client.GET('/api/v1/e2ee/passkey-wraps/{passkeyId}', { params: { path: { passkeyId } } }),
+      ),
+    e2eePutPasskeyWrap: (passkeyId: string, body: { generation: number; wrap: string }) =>
+      empty(
+        client.PUT('/api/v1/e2ee/passkey-wraps/{passkeyId}', {
+          params: { path: { passkeyId } },
+          body,
+        }),
+      ),
+    e2eeDeletePasskeyWrap: (passkeyId: string) =>
+      empty(
+        client.DELETE('/api/v1/e2ee/passkey-wraps/{passkeyId}', {
+          params: { path: { passkeyId } },
+        }),
+      ),
+    e2eeRecord: () => read(client.GET('/api/v1/e2ee/record')),
+    e2eePutRecord: (body: { generation: number; counter: number; record: string }) =>
+      read(client.PUT('/api/v1/e2ee/record', { body })),
     // Encrypted chats carried over IRC (phase 2): direct chats with anyone on the home network
     // and groups. Group IDs here are base64url; the core names them in hex.
     e2eeChats: () => read(client.GET('/api/v1/e2ee/chats')),

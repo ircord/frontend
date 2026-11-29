@@ -72,11 +72,25 @@ interface CredentialLike {
   toJSON?: () => unknown
 }
 
-/** The credential as PublicKeyCredential.toJSON() returns it, which the server reads. */
+/**
+ * The extension results without the PRF output. That output unlocks the account's encryption
+ * identity (docs/wire.md 12.1 in ircord/e2ee) and must never reach the server; the server's
+ * verification does not use it.
+ */
+function withoutPrf(results: unknown): Json {
+  const { prf: _secret, ...rest } = object(results)
+  return rest
+}
+
+/**
+ * The credential as PublicKeyCredential.toJSON() returns it, which the server reads, with the PRF
+ * extension's output removed.
+ */
 export function credentialJSON(credential: CredentialLike): Json {
   if (typeof credential.toJSON === 'function') {
     try {
-      return object(credential.toJSON())
+      const json = object(credential.toJSON())
+      return { ...json, clientExtensionResults: withoutPrf(json.clientExtensionResults) }
     } catch {
       // Some browsers expose toJSON but refuse it for some authenticators; encode by hand.
     }
@@ -102,11 +116,59 @@ export function credentialJSON(credential: CredentialLike): Json {
     rawId: toBase64url(credential.rawId),
     type: credential.type,
     response: encoded,
-    clientExtensionResults: credential.getClientExtensionResults?.() ?? {},
+    clientExtensionResults: withoutPrf(credential.getClientExtensionResults?.()),
     ...(credential.authenticatorAttachment
       ? { authenticatorAttachment: credential.authenticatorAttachment }
       : {}),
   }
+}
+
+/**
+ * The PRF extension's input for unlocking encrypted chats (docs/wire.md 12.1 in ircord/e2ee). The
+ * browser hashes it with its own prefix before it reaches the authenticator.
+ */
+export const PRF_INPUT = 'ircord-e2ee/3 passkey unlock'
+
+/**
+ * Options with the PRF extension asked for, for creation and request options alike. The prompt
+ * then also yields the passkey's secret, when the authenticator has one.
+ */
+export function withPrf<
+  T extends PublicKeyCredentialRequestOptions | PublicKeyCredentialCreationOptions,
+>(options: T): T {
+  const first = new TextEncoder().encode(PRF_INPUT)
+  return {
+    ...options,
+    extensions: { ...options.extensions, prf: { eval: { first } } },
+  } as T
+}
+
+/** A passkey's secret from one prompt: its credential ID and the 32-byte PRF output. */
+export interface PasskeySecret {
+  credentialId: Uint8Array
+  prf: Uint8Array
+}
+
+const bytesOf = (value: unknown) =>
+  value instanceof ArrayBuffer
+    ? new Uint8Array(value)
+    : ArrayBuffer.isView(value)
+      ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      : undefined
+
+/**
+ * The PRF output of a prompt, or undefined when the authenticator gave none. The client decides by
+ * this result, never by the browser's capability flag.
+ */
+export function passkeySecret(credential: {
+  rawId: ArrayBuffer
+  getClientExtensionResults?: () => AuthenticationExtensionsClientOutputs
+}): PasskeySecret | undefined {
+  const results = credential.getClientExtensionResults?.() as
+    { prf?: { results?: { first?: unknown } } } | undefined
+  const first = bytesOf(results?.prf?.results?.first)
+  if (!first || first.length !== 32) return undefined
+  return { credentialId: new Uint8Array(credential.rawId.slice(0)), prf: new Uint8Array(first) }
 }
 
 /** The person closed or declined the browser's passkey prompt, or another prompt replaced it. */
