@@ -36,6 +36,11 @@ const blocked = computed(
       !current.value.allowEmpty &&
       !value.value.trim()),
 )
+function chooseAlternative() {
+  const choose = current.value?.alternative?.choose
+  settle(null)
+  choose?.()
+}
 function submit() {
   if (blocked.value) return
   settle(
@@ -103,6 +108,16 @@ function submit() {
         </template>
       </AppField>
       <div class="form-actions flex justify-end items-center gap-2 mt-5">
+        <UiButton
+          v-if="current.alternative"
+          class="mr-auto"
+          variant="link"
+          size="text"
+          type="button"
+          @click="chooseAlternative"
+        >
+          {{ current.alternative.label }}
+        </UiButton>
         <UiButton
           variant="secondary"
           type="button"

@@ -15,6 +15,8 @@ interface PromptRequest {
   allowEmpty?: boolean
   /** Asks for the account's current password; the answer is returned untrimmed. */
   password?: boolean
+  /** A second way to answer, such as "Use a passkey": the prompt closes and `choose` runs. */
+  alternative?: { label: string; choose: () => void }
   /** Asks for a nickname: suggests these people as you type, like the message box's @ list. */
   people?: readonly Member[]
   /** The network's casemapping, for matching `people`. */

@@ -1,43 +1,62 @@
 <script setup vapor lang="ts">
-/** Settings → Account: your username and password, logging out and deletion. */
+/** Settings → Account: your username, password and passkeys, logging out and deletion. */
+import { useQuery } from '@pinia/colada'
+import { passkeysQuery } from '../../queries/passkeys'
+import { confirmWithPasskey } from '../../utils/passkeys'
+import { passkeyCancelled } from '../../../shared/webauthn'
+
 const auth = useAuthStore()
-const { ask } = usePrompt()
+const prove = usePasswordProof()
 const { t, d } = useI18n()
 const $t = t
 const username = computed(() => auth.account?.username)
+const passkeyList = useQuery({ ...passkeysQuery, enabled: () => auth.passkeys })
+// "Use a passkey" is offered only to an account that has one.
+const hasPasskey = computed(() => auth.passkeys && !!passkeyList.data.value?.passkeys.length)
 
 const current = ref('')
 const next = ref('')
+const withPasskey = ref(false)
 const passwordError = ref('')
 const passwordSaved = ref(false)
+watch(hasPasskey, (has) => {
+  if (!has) withPasskey.value = false
+})
+function togglePasskey() {
+  withPasskey.value = !withPasskey.value
+  current.value = ''
+  passwordError.value = ''
+}
 async function changePassword() {
   passwordError.value = ''
   passwordSaved.value = false
   try {
-    await auth.changePassword.mutateAsync({ current: current.value, password: next.value })
+    const proof = withPasskey.value
+      ? { confirmation: await confirmWithPasskey() }
+      : { current: current.value }
+    await auth.changePassword.mutateAsync({ ...proof, password: next.value })
     current.value = next.value = ''
     passwordSaved.value = true
   } catch (e) {
-    passwordError.value = errorText(e, (key) => t(key))
+    if (!passkeyCancelled(e)) passwordError.value = passkeyErrorText(e, (key) => t(key))
   }
 }
 
 const deleteError = ref('')
 async function deleteAccount() {
   deleteError.value = ''
-  const password = await ask({
-    title: t('account.deleteConfirm.title'),
-    body: t('account.deleteConfirm.body'),
-    label: t('account.currentPassword'),
-    confirm: t('account.deleteAccount'),
-    danger: true,
-    password: true,
-  })
-  if (!password) return
   try {
-    await auth.deleteAccount(password)
+    const proof = await prove({
+      title: t('account.deleteConfirm.title'),
+      body: t('account.deleteConfirm.body'),
+      confirm: t('account.deleteAccount'),
+      danger: true,
+      passkey: hasPasskey.value,
+    })
+    if (!proof) return
+    await auth.deleteAccount(proof)
   } catch (e) {
-    deleteError.value = errorText(e, (key) => t(key))
+    deleteError.value = passkeyErrorText(e, (key) => t(key))
   }
 }
 const date = (iso?: string) =>
@@ -80,6 +99,7 @@ const date = (iso?: string) =>
           hidden
         />
         <AppInput
+          v-if="!withPasskey"
           id="current-password"
           v-model="current"
           :label="$t('account.currentPassword')"
@@ -87,6 +107,17 @@ const date = (iso?: string) =>
           autocomplete="current-password"
           required
         />
+        <FieldHint v-else>{{ $t('passkeys.changeWithPasskey') }}</FieldHint>
+        <UiButton
+          v-if="hasPasskey"
+          class="justify-self-start"
+          variant="link"
+          size="text"
+          type="button"
+          @click="togglePasskey"
+        >
+          {{ withPasskey ? $t('passkeys.useCurrentPassword') : $t('passkeys.usePasskey') }}
+        </UiButton>
         <AppInput
           id="new-password"
           v-model="next"
@@ -103,13 +134,16 @@ const date = (iso?: string) =>
         <div class="form-actions flex justify-end items-center gap-2 mt-5">
           <UiButton
             size="sm"
-            :disabled="!current || next.length < 8 || auth.changePassword.isLoading"
+            :disabled="
+              (!withPasskey && !current) || next.length < 8 || auth.changePassword.isLoading
+            "
           >
             {{ $t('account.changePassword') }}
           </UiButton>
         </div>
       </form>
     </SettingGroup>
+    <PasskeySettings v-if="auth.passkeys" />
     <SettingGroup :title="$t('account.session')">
       <SettingRow
         data-setting="log-out"

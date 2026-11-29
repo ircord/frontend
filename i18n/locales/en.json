@@ -684,6 +684,69 @@
     "session": "Session",
     "summary": "Also your account on irc.ircord.com. Created {created}. Deleted after 90 days without a visit (currently {expires})."
   },
+  "passkeys": {
+    "add": {
+      "action": "Add a passkey",
+      "body": "Confirm it’s you before you add a passkey to this account.",
+      "continue": "Continue",
+      "title": "Add a passkey"
+    },
+    "addSecond": "Add a second passkey on another device. Then you can still sign in if you lose this one.",
+    "added": "Added {date}",
+    "addedNotice": "Passkey “{name}” added.",
+    "browser": {
+      "signIn": "Sign in with your browser",
+      "waiting": "Finish signing in with your browser. Use a passkey or your password there."
+    },
+    "changeWithPasskey": "Your passkey confirms the change in place of your current password.",
+    "defaultName": "Passkey",
+    "errors": {
+      "alreadyOnDevice": "This device already has a passkey for your account.",
+      "browser": "Your browser couldn’t use a passkey. Try again, or use your password.",
+      "notThisAddress": "Passkeys don’t work at this address. Open IRCord at its usual address and try again."
+    },
+    "heading": "Passkeys",
+    "intro": "Sign in with your fingerprint, face or device PIN instead of your password. Your password still works, and it is still your login on irc.ircord.com.",
+    "lastUsed": "last used {date}",
+    "listLabel": "Your passkeys",
+    "loadFailed": "Couldn’t load your passkeys: {error}",
+    "loading": "Loading passkeys…",
+    "name": {
+      "body": "Name it after the device or password manager that holds it. You can rename it later.",
+      "label": "Passkey name",
+      "title": "Name your passkey"
+    },
+    "neverUsed": "not used yet",
+    "none": "No passkeys yet.",
+    "remove": {
+      "body": "This passkey can no longer sign in. Your password and other passkeys still work.",
+      "label": "Remove {name}",
+      "lastBody": "This is your only passkey. After you remove it, you need your password to sign in.",
+      "title": "Remove “{name}”?"
+    },
+    "removedNotice": "Passkey “{name}” removed.",
+    "rename": {
+      "action": "Rename",
+      "label": "Rename {name}",
+      "title": "Rename passkey"
+    },
+    "signIn": "Sign in with a passkey",
+    "synced": "syncs between devices",
+    "useCurrentPassword": "Use your current password",
+    "usePasskey": "Use a passkey"
+  },
+  "desktopSignIn": {
+    "approve": "Sign in to the desktop app",
+    "body": "The IRCord desktop app asks to sign in as {username}.",
+    "cancelled": "Sign-in cancelled. You can close this tab.",
+    "done": "Return to the desktop app. You can close this tab.",
+    "invalid": "This sign-in link is not complete. Start again from the desktop app.",
+    "proveBody": "Confirm it’s you. The desktop app stays signed in after you close this browser.",
+    "proveTitle": "Confirm it’s you",
+    "signInFirst": "Sign in here to continue to the IRCord desktop app.",
+    "title": "Sign in to the desktop app",
+    "warning": "Continue only if you started this from the desktop app on this computer."
+  },
   "shortcuts": {
     "groups": {
       "app": "App",
@@ -1796,6 +1859,11 @@
         "group": "Password",
         "keywords": ["current password", "new password", "security", "login"],
         "label": "Change password"
+      },
+      "passkeys": {
+        "description": "Add, rename or remove passkeys that sign in without your password.",
+        "keywords": ["passkey", "webauthn", "fingerprint", "face", "security key", "login"],
+        "label": "Passkeys"
       },
       "profile-image": {
         "keywords": ["avatar", "picture", "photo", "icon", "upload"],

@@ -1,0 +1,191 @@
+<script setup vapor lang="ts">
+/** Settings → Account → Passkeys: add, rename and remove the passkeys that sign in to this account. */
+import { useQuery, useQueryCache } from '@pinia/colada'
+import { passkeysQuery } from '../../queries/passkeys'
+import { createPasskey } from '../../utils/passkeys'
+import { passkeyCancelled, passkeyDefaultName, passkeyName } from '../../../shared/webauthn'
+import type { components } from '../../../shared/generated/api'
+
+type Passkey = components['schemas']['Passkey']
+/** The backend's MaxPasskeys; above it the server answers 409. */
+const MAX_PASSKEYS = 20
+const { ask, confirm } = usePrompt()
+const prove = usePasswordProof()
+const { t, d } = useI18n()
+const $t = t
+const queryCache = useQueryCache()
+const list = useQuery(passkeysQuery)
+const passkeys = computed(() => list.data.value?.passkeys ?? [])
+const busy = ref(false)
+const error = ref('')
+const notice = ref('')
+
+const date = (iso?: string) =>
+  iso ? d(new Date(iso), { year: 'numeric', month: 'short', day: 'numeric' }) : ''
+const details = (passkey: Passkey) =>
+  [
+    t('passkeys.added', { date: date(passkey.createdAt) }),
+    passkey.lastUsedAt
+      ? t('passkeys.lastUsed', { date: date(passkey.lastUsedAt) })
+      : t('passkeys.neverUsed'),
+    ...(passkey.synced ? [t('passkeys.synced')] : []),
+  ].join(' · ')
+
+/** Runs one passkey action; a string it resolves with is shown as the result. */
+async function run(action: () => Promise<unknown>) {
+  error.value = ''
+  notice.value = ''
+  busy.value = true
+  try {
+    const result = await action()
+    notice.value = typeof result === 'string' ? result : ''
+  } catch (e) {
+    if (!passkeyCancelled(e)) error.value = passkeyErrorText(e, (key) => t(key))
+  } finally {
+    busy.value = false
+    void queryCache.invalidateQueries({ key: passkeysQuery.key }).catch(() => {})
+  }
+}
+
+const add = () =>
+  run(async () => {
+    const proof = await prove({
+      title: t('passkeys.add.title'),
+      body: t('passkeys.add.body'),
+      confirm: t('passkeys.add.continue'),
+      passkey: passkeys.value.length > 0,
+    })
+    if (!proof) return
+    const created = await createPasskey(proof)
+    const fallback = passkeyName(
+      passkeyDefaultName(navigator.userAgent) || t('passkeys.defaultName'),
+    )
+    // The passkey exists in the browser now, so closing this prompt still saves it.
+    const name = await ask({
+      title: t('passkeys.name.title'),
+      body: t('passkeys.name.body'),
+      label: t('passkeys.name.label'),
+      value: fallback,
+      confirm: t('common.save'),
+    })
+    const saved = await created.save(passkeyName(name?.trim() ?? '') || fallback)
+    return t('passkeys.addedNotice', { name: saved.name })
+  })
+
+const rename = (passkey: Passkey) =>
+  run(async () => {
+    const name = await ask({
+      title: t('passkeys.rename.title'),
+      label: t('passkeys.name.label'),
+      value: passkey.name,
+      confirm: t('common.save'),
+    })
+    if (!name || name === passkey.name) return
+    await apiClient().renamePasskey(passkey.id, passkeyName(name))
+  })
+
+const remove = (passkey: Passkey) =>
+  run(async () => {
+    const last = passkeys.value.length === 1
+    const ok = await confirm({
+      title: t('passkeys.remove.title', { name: passkey.name }),
+      body: t(last ? 'passkeys.remove.lastBody' : 'passkeys.remove.body'),
+      confirm: t('common.remove'),
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await apiClient().removePasskey(passkey.id)
+    } catch (e) {
+      if (errorStatus(e) !== 404) throw e
+    }
+    return t('passkeys.removedNotice', { name: passkey.name })
+  })
+</script>
+<template>
+  <SettingGroup
+    :title="$t('passkeys.heading')"
+    data-setting="passkeys"
+  >
+    <FieldHint>{{ $t('passkeys.intro') }}</FieldHint>
+    <FieldHint
+      v-if="list.isPending.value"
+      role="status"
+    >
+      {{ $t('passkeys.loading') }}
+    </FieldHint>
+    <UiAlert
+      v-else-if="list.error.value && !list.data.value"
+      as="p"
+      variant="destructive"
+      presentation="inline"
+    >
+      {{ $t('passkeys.loadFailed', { error: errorText(list.error.value, (key) => t(key)) }) }}
+    </UiAlert>
+    <template v-else>
+      <ul
+        v-if="passkeys.length"
+        class="passkey-list grid gap-3 list-none p-0 m-0"
+        :aria-label="$t('passkeys.listLabel')"
+      >
+        <li
+          v-for="passkey in passkeys"
+          :key="passkey.id"
+          class="passkey-row"
+        >
+          <SettingRow
+            :label="passkey.name"
+            :description="details(passkey)"
+          >
+            <div class="flex gap-2">
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="busy"
+                :aria-label="$t('passkeys.rename.label', { name: passkey.name })"
+                @click="rename(passkey)"
+              >
+                {{ $t('passkeys.rename.action') }}
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="busy"
+                :aria-label="$t('passkeys.remove.label', { name: passkey.name })"
+                @click="remove(passkey)"
+              >
+                {{ $t('common.remove') }}
+              </UiButton>
+            </div>
+          </SettingRow>
+        </li>
+      </ul>
+      <FieldHint v-else>{{ $t('passkeys.none') }}</FieldHint>
+      <FieldHint v-if="passkeys.length === 1">{{ $t('passkeys.addSecond') }}</FieldHint>
+      <div class="form-actions flex justify-end items-center gap-2">
+        <UiButton
+          size="sm"
+          :disabled="busy || passkeys.length >= MAX_PASSKEYS"
+          @click="add"
+        >
+          {{ $t('passkeys.add.action') }}
+        </UiButton>
+      </div>
+    </template>
+    <p
+      v-if="notice"
+      class="text-[13px] text-muted-foreground"
+      role="status"
+    >
+      {{ notice }}
+    </p>
+    <UiAlert
+      v-if="error"
+      as="p"
+      variant="destructive"
+      presentation="inline"
+      role="alert"
+      >{{ error }}</UiAlert
+    >
+  </SettingGroup>
+</template>

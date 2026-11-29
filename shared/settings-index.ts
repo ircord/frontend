@@ -111,6 +111,8 @@ export interface SettingsAccess {
   localSpeechOn: boolean
   /** Read-aloud uses the speech service, so its settings are shown. */
   speechServiceOn: boolean
+  /** The server has passkeys on and this browser can use them. */
+  passkeys: boolean
 }
 
 type Requirement = keyof SettingsAccess
@@ -264,6 +266,7 @@ export const settingsIndex: readonly SettingEntry[] = [
 
   // Account
   { id: 'password', section: 'account' },
+  { id: 'passkeys', section: 'account', requires: 'passkeys' },
   { id: 'log-out', section: 'account' },
   { id: 'delete-account', section: 'account' },
   { id: 'device-sessions', section: 'account' },

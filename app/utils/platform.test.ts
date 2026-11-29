@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { createPlatform, type NotificationTarget, type PlatformAlert } from './platform'
+import {
+  BROWSER_SIGN_IN_CANCELLED,
+  browserSignInFailure,
+  createPlatform,
+  type NotificationTarget,
+  type PlatformAlert,
+} from './platform'
 
 const asWindow = (value: object) => value as Parameters<typeof createPlatform>[0]
 const target = { accountId: 'alice', conversationId: 'private-thread' }
@@ -20,6 +26,35 @@ test('copy uses the clipboard for the current platform', async () => {
   await desktop.copyText('desktop text')
   assert.deepEqual(saved, ['browser text'])
   assert.deepEqual(commands, [['plugin:clipboard-manager|write_text', { text: 'desktop text' }]])
+})
+
+test('browser sign-in is offered only by a desktop shell that reports it', async () => {
+  const commands: string[] = []
+  const core = {
+    invoke: async (command: string) => {
+      commands.push(command)
+      return command === 'browser_sign_in' ? { account: { id: 'a1' } } : undefined
+    },
+  }
+  const web = createPlatform(asWindow({ navigator: { userAgent: '' } }))
+  const older = createPlatform(asWindow({ __IRCordDesktop: { titleBar: 'linux' }, __TAURI__: { core } }))
+  const shell = createPlatform(asWindow({
+    __IRCordDesktop: { titleBar: 'linux', supportsBrowserSignIn: true },
+    __TAURI__: { core },
+  }))
+  assert.equal(web.browserSignIn, undefined)
+  assert.equal(older.browserSignIn, undefined)
+  assert.deepEqual(await shell.browserSignIn?.start(), { account: { id: 'a1' } })
+  await shell.browserSignIn?.cancel()
+  assert.deepEqual(commands, ['browser_sign_in', 'cancel_browser_sign_in'])
+})
+
+test('a cancelled browser sign-in shows nothing, whichever side cancelled', () => {
+  // The shell rejects with the same text for the app's Cancel and the browser page's Cancel.
+  assert.equal(browserSignInFailure(BROWSER_SIGN_IN_CANCELLED), undefined)
+  assert.equal(browserSignInFailure('The browser could not be opened.'), 'The browser could not be opened.')
+  const error = new Error('offline')
+  assert.equal(browserSignInFailure(error), error)
 })
 
 describe('notification platform', () => {

@@ -2,13 +2,18 @@
 import { errorText } from '../utils/api'
 const auth = useAuthStore()
 const { titleBar } = usePlatform()
+const route = useRoute()
 const { t } = useI18n()
 const $t = t
 </script>
 <template>
   <div :class="titleBar ? 'desktop-window' : 'contents'">
     <DesktopTitleBar v-if="titleBar" />
-    <AppWorkspace v-if="auth.status === 'signed-in'"><slot /></AppWorkspace>
+    <template v-if="auth.status === 'signed-in'">
+      <!-- A standalone page, such as the desktop app's sign-in, runs without the workspace. -->
+      <slot v-if="route.meta.standalone" />
+      <AppWorkspace v-else><slot /></AppWorkspace>
+    </template>
     <LoginScreen v-else-if="auth.status === 'signed-out'" />
     <BootScreen
       v-else-if="auth.status === 'error'"

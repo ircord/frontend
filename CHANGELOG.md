@@ -5,6 +5,10 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+### New
+
+- Sign in with a passkey instead of your password. Add one in Settings → Account → Passkeys. Then pick it on the sign-in screen, or from your browser's suggestions in the username field. You can name, rename and remove passkeys. A passkey can also stand in for your current password when you change your password or delete your account.
+
 ### Fixed
 
 - Experimental: an encrypted group you create or join now appears under Channels, with the server's other channels. Groups also show in the collapsed conversation list, by their name, and get a number key like other channels.
