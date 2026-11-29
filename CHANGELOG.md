@@ -9,6 +9,10 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 - Experimental: add a new browser or desktop app to your encrypted chats with a passkey, instead of typing a code on another device. Turn it on for a passkey in Settings → Encryption first; it is off until you do. Your encrypted chats open on the new device when your other devices, or the people you chat with, next come online. Your other devices tell you when a device was added, and every device you approve with a code can now approve others too.
 
+### Fixed
+
+- Encrypted chats now check each device's own keys before adding it, so a server cannot add a signed-out device, or another person's device, by labelling its keys as a device the person uses.
+
 ## v0.13.1 — 2026-11-29
 
 ### Fixed

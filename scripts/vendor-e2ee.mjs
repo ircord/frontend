@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repository = 'https://github.com/ircord/e2ee.git'
-const commit = '37af0c480c59219ab0eb0683d1abe360166e05d4'
+const commit = '9f68f925c79a0d9bb45675f847af0a5ada100abd'
 const files = [
   'ircord_e2ee_wasm.js',
   'ircord_e2ee_wasm.d.ts',

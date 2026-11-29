@@ -28,6 +28,7 @@ import {
   type CoreSettings,
   type DeviceRef,
 } from '../../shared/e2ee/group'
+import { pickKeyPackages, type CheckedList } from '../../shared/e2ee/key-packages'
 import {
   APPROVAL_MAILBOX,
   approvalQr,
@@ -1526,27 +1527,26 @@ export const useE2eeStore = defineStore('e2ee', () => {
     return dir
   }
 
-  /** Claims one key package for each of this account's other devices. */
+  /** Claims one key package for each of this account's other devices (see `pickClaimed`). */
   async function claimOwnDevices() {
     const ours = await apiClient().e2eeClaim(account.value)
-    return ours.items.filter((i) => i.deviceId !== info.value.deviceId)
+    const self = info.value.deviceId?.toLowerCase()
+    return pickClaimed(account.value, ours.items, (id) => id !== self)
   }
+
+  type Picked = Awaited<ReturnType<typeof pickClaimed>>
 
   /**
    * Starts a direct chat carried over IRC, which reaches the person whichever IRCord server of
    * the home network they use. The server binds the conversation and delivers the Welcome to
    * the person's server, and to this account's other devices on this server.
    */
-  async function startChat(
-    c: Conversation,
-    peer: string,
-    theirs: { keyPackage: string }[],
-    own: { keyPackage: string }[],
-  ) {
+  async function startChat(c: Conversation, peer: string, theirs: Picked, own: Picked) {
     const started = await call<{ groupId: string; welcome: Uint8Array }>(
       'startDm',
       peer,
-      [...theirs, ...own].map((i) => fromBase64(i.keyPackage)),
+      [...theirs.packages, ...own.packages],
+      [...theirs.expected, ...own.expected],
     )
     const previous = conversations[c.id]
     try {
@@ -1589,26 +1589,30 @@ export const useE2eeStore = defineStore('e2ee', () => {
     if (!(await checkPeerKeys(peer))) throw new Error(keysMissingText(peer, name))
     await flow(async () => {
       await pinPerson(peer, name)
-      const theirs = await apiClient().e2eeClaim(peer)
+      const claim = await apiClient().e2eeClaim(peer)
+      const theirs = await pickClaimed(peer, claim.items)
+      if (!theirs.packages.length) throw new Error(keysMissingText(peer, name))
       const own = await claimOwnDevices()
       if (acrossServers.value) {
-        await startChat(c, peer, theirs.items, own)
+        await startChat(c, peer, theirs, own)
         return
       }
       const started = await call<{ groupId: string; welcome: Uint8Array; groupInfo?: Uint8Array }>(
         'startDm',
         peer,
-        [...theirs.items, ...own].map((i) => fromBase64(i.keyPackage)),
+        [...theirs.packages, ...own.packages],
+        [...theirs.expected, ...own.expected],
       )
       try {
+        // Each Welcome goes to the device its key package's certificate names.
         await apiClient().e2eeCreateGroup({
           groupId: started.groupId,
           members: [account.value, peer],
           epoch: await call<number>('epoch', started.groupId),
           ...(started.groupInfo && { groupInfo: toBase64(started.groupInfo) }),
           welcomes: [
-            ...theirs.items.map((i) => ({ account: peer, deviceId: i.deviceId })),
-            ...own.map((i) => ({ account: account.value, deviceId: i.deviceId })),
+            ...theirs.devices.map((d) => ({ account: peer, deviceId: d.deviceId })),
+            ...own.devices.map((d) => ({ account: account.value, deviceId: d.deviceId })),
           ].map((d) => ({ ...d, welcome: toBase64(started.welcome) })),
         })
       } catch (error) {
@@ -2140,19 +2144,25 @@ export const useE2eeStore = defineStore('e2ee', () => {
     })
   }
 
-  /** Claims one key package per device of each person, after pinning their identity. */
+  /**
+   * Claims one key package per device of each person, after pinning their identity, and keeps
+   * those of devices their checked device list names (`pickClaimed`).
+   */
   async function claimPeople(people: string[]) {
     const packages: Uint8Array[] = []
+    const expected: DeviceRef[] = []
     const accounts: string[] = []
     for (const person of people) {
       if (!(await checkPeerKeys(person))) throw new Error(keysMissingText(person, person))
       await pinPerson(person)
       const claim = await apiClient().e2eeClaim(person)
-      if (!claim.items.length) throw new Error(keysMissingText(person, person))
-      packages.push(...claim.items.map((i) => fromBase64(i.keyPackage)))
+      const picked = await pickClaimed(person, claim.items)
+      if (!picked.packages.length) throw new Error(keysMissingText(person, person))
+      packages.push(...picked.packages)
+      expected.push(...picked.expected)
       accounts.push(claim.account)
     }
-    return { packages, accounts }
+    return { packages, expected, accounts }
   }
 
   /**
@@ -2187,12 +2197,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
     const ready = wanted.filter((p) => !waiting.includes(p))
     if (!ready.length) throw new Error(t('encryption.group.needReadyPerson'))
     const id = await flow(async () => {
-      const { packages, accounts } = await claimPeople(ready)
+      const { packages, expected, accounts } = await claimPeople(ready)
       const own = await claimOwnDevices()
       const created = await call<{ groupId: string; welcome: Uint8Array }>(
         'createGroup',
         title.trim(),
-        [...packages, ...own.map((i) => fromBase64(i.keyPackage))],
+        [...packages, ...own.packages],
+        [...expected, ...own.expected],
       )
       let answer: Awaited<ReturnType<ReturnType<typeof apiClient>['e2eeCreateChat']>>
       try {
@@ -2339,21 +2350,17 @@ export const useE2eeStore = defineStore('e2ee', () => {
     const members = await call<DeviceRef[]>('members', groupId)
     const own = await apiClient().e2eeOwnDirectory()
     const missing = (deviceId: string) =>
-      deviceId !== info.value.deviceId &&
-      !members.some((m) => sameAccount(m.account, account.value) && m.deviceId === deviceId)
+      fold(deviceId) !== fold(info.value.deviceId ?? '') &&
+      !members.some(
+        (m) => sameAccount(m.account, account.value) && fold(m.deviceId) === fold(deviceId),
+      )
     if (!own.devices.some((d) => missing(d.deviceId) && d.keyPackages > 0)) return
-    const items = (await apiClient().e2eeClaim(account.value)).items.filter((i) =>
-      missing(i.deviceId),
-    )
-    if (!items.length) return
+    const claim = await apiClient().e2eeClaim(account.value)
+    const picked = await pickClaimed(account.value, claim.items, missing)
+    if (!picked.packages.length) return
     await commitChat(
       groupId,
-      () =>
-        call<Change>(
-          'addDevices',
-          groupId,
-          items.map((i) => fromBase64(i.keyPackage)),
-        ),
+      () => call<Change>('addDevices', groupId, picked.packages, picked.expected),
       { added: [account.value] },
     )
   }
@@ -2395,8 +2402,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
   }
   /** Claims the people's keys and commits adding them, inside `flow`. */
   async function addPeopleNow(groupId: string, people: string[]) {
-    const { packages, accounts } = await claimPeople(people)
-    return commitChat(groupId, () => call<Change>('addDevices', groupId, packages), {
+    const { packages, expected, accounts } = await claimPeople(people)
+    return commitChat(groupId, () => call<Change>('addDevices', groupId, packages, expected), {
       added: accounts,
     })
   }
@@ -2457,16 +2464,12 @@ export const useE2eeStore = defineStore('e2ee', () => {
         client?.announce('notices')
       }
       const claim = await apiClient().e2eeClaim(person)
+      // Their device list is signed by the new identity key: read it again.
+      const picked = await pickClaimed(person, claim.items, undefined, true)
       if (
         !(await commitChat(
           groupId,
-          () =>
-            call<Change>(
-              'letBackIn',
-              groupId,
-              person,
-              claim.items.map((i) => fromBase64(i.keyPackage)),
-            ),
+          () => call<Change>('letBackIn', groupId, person, picked.packages, picked.expected),
           { added: [person] },
         ))
       )
@@ -2731,14 +2734,19 @@ export const useE2eeStore = defineStore('e2ee', () => {
           group.groupId,
         )
         if (members.some((m) => m.deviceId === deviceId && m.account === account.value)) continue
-        // Each group needs its own single-use key package.
+        // Each group needs its own single-use key package. The approved device is the one the
+        // package's certificate names, whatever the server labelled it.
         const claim = await apiClient().e2eeClaim(account.value)
-        const item = claim.items.find((i) => i.deviceId === deviceId)
-        if (!item) continue
+        const picked = await pickClaimed(
+          account.value,
+          claim.items,
+          (id) => id === deviceId.toLowerCase(),
+        )
+        if (!picked.packages.length) continue
         await commitChange(
           group.groupId,
-          () => call('addDevices', group.groupId, [fromBase64(item.keyPackage)]),
-          [{ account: account.value, deviceId }],
+          () => call('addDevices', group.groupId, picked.packages, picked.expected),
+          picked.devices,
         ).catch(() => {})
       }
     })
@@ -3188,21 +3196,23 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * The rule for letting a device into conversations (wire.md 7.4.5): when an account's newest
    * signed device list names a device that a conversation lacks, the account's own devices add it
    * at once; the other person in a direct chat, or an admin in a group, after a minute. Only a
-   * device the checked list names is added, and the core checks its key package under the pinned
-   * identity key. Runs inside `flow`.
+   * device the checked list names is added: the core checks its key package under the pinned
+   * identity key, and the package's own certificate must name that device (`pickClaimed`). Runs
+   * inside `flow`.
    */
   const letIn: LetInState = { since: new Map(), failed: new Map() }
-  const listsRead = new Map<string, { at: number; devices?: string[] }>()
+  const listsRead = new Map<string, { at: number; list?: CheckedList }>()
   /**
-   * The devices an account's newest signed list names, checked. The account's own list is read
-   * once per sync pass; another account's directory may come over IRC from its server, so it is
-   * read every few minutes, or at once when the server says the account changed.
+   * An account's newest signed device list, checked; undefined when it has none that checks. The
+   * account's own list is read once per sync pass; another account's directory may come over IRC
+   * from its server, so it is read every few minutes, or at once when the server says the account
+   * changed.
    */
-  async function listedDevices(person: string) {
+  async function listedDevices(person: string): Promise<CheckedList | undefined> {
     const key = person.toLowerCase()
     const own = sameAccount(person, account.value)
     const cached = listsRead.get(key)
-    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.devices
+    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.list
     const dir = own
       ? await apiClient()
           .e2eeOwnDirectory()
@@ -3210,16 +3220,38 @@ export const useE2eeStore = defineStore('e2ee', () => {
       : await apiClient()
           .e2eeAccount(person)
           .catch(() => undefined)
-    let devices: string[] | undefined
+    let list: CheckedList | undefined
     if (dir?.deviceList)
-      devices = (
-        await call<{ devices: string[] }>('checkDeviceList', fromBase64(dir.deviceList.list)).catch(
-          () => undefined,
-        )
-      )?.devices
-    if (own && devices) noteChecked(devices)
-    listsRead.set(key, { at: Date.now(), devices })
-    return devices
+      list = await call<CheckedList>('checkDeviceList', fromBase64(dir.deviceList.list)).catch(
+        () => undefined,
+      )
+    // A list must be the account's own: the server picks which list a directory carries.
+    if (list && !sameAccount(list.account, person)) list = undefined
+    if (own && list) noteChecked([...list.devices])
+    listsRead.set(key, { at: Date.now(), list })
+    return list
+  }
+
+  /**
+   * The key packages of `person`'s claim to add, and the devices to pass the core as expected
+   * (see `pickKeyPackages`): the core names the device of each package from its own certificate,
+   * and only those that `person`'s checked device list names are kept. `want` narrows the
+   * devices. With `fresh`, the list is read again, such as after `person` started fresh.
+   */
+  async function pickClaimed(
+    person: string,
+    items: readonly { keyPackage: string }[],
+    want?: (deviceId: string) => boolean,
+    fresh = false,
+  ) {
+    if (fresh) listsRead.delete(person.toLowerCase())
+    const listed = await listedDevices(person)
+    const packages = items.map((i) => fromBase64(i.keyPackage))
+    const named = items.length
+      ? await call<(DeviceRef | null)[]>('keyPackageDevices', packages)
+      : []
+    const picked = pickKeyPackages({ account: person, items: packages, named, listed, want })
+    return { packages: picked.items, devices: picked.devices, expected: picked.expected }
   }
   async function letInListedDevices(dms: { groupId: string; peer: string }[]) {
     if (!acrossServers.value) return
@@ -3245,7 +3277,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         if (!listed) continue
         const own = sameAccount(person, account.value)
         const due = dueToLetIn(
-          devicesToLetIn(members, person, listed, self),
+          devicesToLetIn(members, listed.account, listed.devices, self),
           own,
           letIn,
           groupId,
@@ -3255,22 +3287,14 @@ export const useE2eeStore = defineStore('e2ee', () => {
         const claim = await apiClient()
           .e2eeClaim(person)
           .catch(() => undefined)
-        const items = (claim?.items ?? []).filter((i) =>
-          due.some((d) => d.deviceId === i.deviceId.toLowerCase()),
-        )
+        // The device of each package is the one its certificate names, never the server's label.
+        const picked = await pickClaimed(person, claim?.items ?? [], (id) =>
+          due.some((d) => d.deviceId === id),
+        ).catch(() => undefined)
         let ok = false
-        if (items.length) {
-          const make = () =>
-            call<Change>(
-              'addDevices',
-              groupId,
-              items.map((i) => fromBase64(i.keyPackage)),
-            )
-          ok = await commitChange(
-            groupId,
-            make,
-            items.map((i) => ({ account: person, deviceId: i.deviceId })),
-          ).catch(() => false)
+        if (picked?.packages.length) {
+          const make = () => call<Change>('addDevices', groupId, picked.packages, picked.expected)
+          ok = await commitChange(groupId, make, picked.devices).catch(() => false)
         }
         // A failed add, or a device with no key package to claim, waits before the next try.
         letInDone(letIn, groupId, due, ok, Date.now())

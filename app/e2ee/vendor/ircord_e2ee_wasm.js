@@ -61,14 +61,18 @@ export class E2eeDevice {
         }
     }
     /**
+     * Adds the devices of `keyPackages`, each of which must be one of
+     * `expected` (`[{ account, deviceId }]`, from the device lists you
+     * checked), or throws `membership` and adds nothing.
      * @param {string} group_id
      * @param {Array<any>} key_packages
+     * @param {Array<any>} expected
      * @returns {any}
      */
-    addDevices(group_id, key_packages) {
+    addDevices(group_id, key_packages, expected) {
         const ptr0 = passStringToWasm0(group_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_addDevices(this.__wbg_ptr, ptr0, len0, key_packages);
+        const ret = wasm.e2eedevice_addDevices(this.__wbg_ptr, ptr0, len0, key_packages, expected);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -283,16 +287,19 @@ export class E2eeDevice {
         return E2eeDevice.__wrap(ret[0]);
     }
     /**
-     * Starts a group. Returns `{ groupId, settings, members, welcome }`;
-     * the Welcome goes to every added account.
+     * Starts a group with the devices of `keyPackages`, each of which must
+     * be one of `expected` (`[{ account, deviceId }]`), or throws
+     * `membership`. Returns `{ groupId, settings, members, welcome }`; the
+     * Welcome goes to every added account.
      * @param {string} title
      * @param {Array<any>} key_packages
+     * @param {Array<any>} expected
      * @returns {any}
      */
-    createGroup(title, key_packages) {
+    createGroup(title, key_packages, expected) {
         const ptr0 = passStringToWasm0(title, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_createGroup(this.__wbg_ptr, ptr0, len0, key_packages);
+        const ret = wasm.e2eedevice_createGroup(this.__wbg_ptr, ptr0, len0, key_packages, expected);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -573,6 +580,22 @@ export class E2eeDevice {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * `{ account, deviceId }` of the device a key package belongs to, as
+     * its own certificate names it, after the leaf check. Compare it with
+     * the device list you checked, never trust the directory's label.
+     * @param {Uint8Array | number[]} key_package
+     * @returns {any}
+     */
+    keyPackageDevice(key_package) {
+        const ptr0 = passArray8ToWasm0(key_package, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.e2eedevice_keyPackageDevice(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * `count` single-use key packages, as an array of `Uint8Array`.
      * @param {number} count
      * @returns {Array<any>}
@@ -598,13 +621,16 @@ export class E2eeDevice {
     }
     /**
      * Removes an account's devices and adds its new ones in one commit:
-     * letting a person who started fresh back in. Needs an admin.
+     * letting a person who started fresh back in. Needs an admin. Each key
+     * package must be of one of `expected` (`[{ account, deviceId }]`), or
+     * it throws `membership`.
      * @param {string} group_id
      * @param {string} account
      * @param {Array<any>} key_packages
+     * @param {Array<any>} expected
      * @returns {any}
      */
-    letBackIn(group_id, account, key_packages) {
+    letBackIn(group_id, account, key_packages, expected) {
         let ptr0, len0, ptr1, len1;
         try {
             ptr0 = passStringToWasm0(group_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -616,7 +642,7 @@ export class E2eeDevice {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.e2eedevice_letBackIn(this.__wbg_ptr, ptr0, len0, ptr1, len1, key_packages);
+        const ret = wasm.e2eedevice_letBackIn(this.__wbg_ptr, ptr0, len0, ptr1, len1, key_packages, expected);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -1000,14 +1026,18 @@ export class E2eeDevice {
         return v1;
     }
     /**
+     * Starts a DM with the devices of `keyPackages`, each of which must be
+     * one of `expected` (`[{ account, deviceId }]`, from the device lists
+     * you checked), or throws `membership`.
      * @param {string} peer
      * @param {Array<any>} key_packages
+     * @param {Array<any>} expected
      * @returns {any}
      */
-    startDm(peer, key_packages) {
+    startDm(peer, key_packages, expected) {
         const ptr0 = passStringToWasm0(peer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_startDm(this.__wbg_ptr, ptr0, len0, key_packages);
+        const ret = wasm.e2eedevice_startDm(this.__wbg_ptr, ptr0, len0, key_packages, expected);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

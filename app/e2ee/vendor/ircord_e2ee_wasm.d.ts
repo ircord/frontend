@@ -27,7 +27,12 @@ export class E2eeDevice {
      * messages it forgot, which a new group replaces.
      */
     acceptIdentityChange(account: string, identity_key: Uint8Array | number[]): Array<any>;
-    addDevices(group_id: string, key_packages: Array<any>): any;
+    /**
+     * Adds the devices of `keyPackages`, each of which must be one of
+     * `expected` (`[{ account, deviceId }]`, from the device lists you
+     * checked), or throws `membership` and adds nothing.
+     */
+    addDevices(group_id: string, key_packages: Array<any>, expected: Array<any>): any;
     /**
      * The admins present in a group now: `[{ account, identityKey }]`.
      */
@@ -74,10 +79,12 @@ export class E2eeDevice {
      */
     static createFromPasskey(store: StateStore, account: string, wrap: Uint8Array | number[], prf: Uint8Array | number[], identity_key: Uint8Array | number[]): E2eeDevice;
     /**
-     * Starts a group. Returns `{ groupId, settings, members, welcome }`;
-     * the Welcome goes to every added account.
+     * Starts a group with the devices of `keyPackages`, each of which must
+     * be one of `expected` (`[{ account, deviceId }]`), or throws
+     * `membership`. Returns `{ groupId, settings, members, welcome }`; the
+     * Welcome goes to every added account.
      */
-    createGroup(title: string, key_packages: Array<any>): any;
+    createGroup(title: string, key_packages: Array<any>, expected: Array<any>): any;
     discardCommit(group_id: string): void;
     /**
      * Encrypts plain text with a new message id. Returns `{ id, tags }`.
@@ -118,15 +125,23 @@ export class E2eeDevice {
      */
     joinGroup(welcome: Uint8Array | number[]): any;
     /**
+     * `{ account, deviceId }` of the device a key package belongs to, as
+     * its own certificate names it, after the leaf check. Compare it with
+     * the device list you checked, never trust the directory's label.
+     */
+    keyPackageDevice(key_package: Uint8Array | number[]): any;
+    /**
      * `count` single-use key packages, as an array of `Uint8Array`.
      */
     keyPackages(count: number): Array<any>;
     lastResortKeyPackage(): Uint8Array;
     /**
      * Removes an account's devices and adds its new ones in one commit:
-     * letting a person who started fresh back in. Needs an admin.
+     * letting a person who started fresh back in. Needs an admin. Each key
+     * package must be of one of `expected` (`[{ account, deviceId }]`), or
+     * it throws `membership`.
      */
-    letBackIn(group_id: string, account: string, key_packages: Array<any>): any;
+    letBackIn(group_id: string, account: string, key_packages: Array<any>, expected: Array<any>): any;
     members(group_id: string): any;
     /**
      * Opens the account record. Returns `{ counter, json }`.
@@ -202,7 +217,12 @@ export class E2eeDevice {
      * signed out and signs no list (`docs/wire.md` 3.3).
      */
     signDeviceList(device_ids: Array<any>): Uint8Array;
-    startDm(peer: string, key_packages: Array<any>): any;
+    /**
+     * Starts a DM with the devices of `keyPackages`, each of which must be
+     * one of `expected` (`[{ account, deviceId }]`, from the device lists
+     * you checked), or throws `membership`.
+     */
+    startDm(peer: string, key_packages: Array<any>, expected: Array<any>): any;
     /**
      * `unlockWithPasskey` with a passkey prompt that a browser page handed
      * to this app.
@@ -299,7 +319,7 @@ export interface InitOutput {
     readonly __wbg_e2eepasskeyunlock_free: (a: number, b: number) => void;
     readonly e2eedevice_acceptIdentityChange: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_account: (a: number) => [number, number];
-    readonly e2eedevice_addDevices: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_addDevices: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly e2eedevice_admins: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_applyCandidates: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly e2eedevice_certificate: (a: number) => [number, number];
@@ -312,7 +332,7 @@ export interface InitOutput {
     readonly e2eedevice_createDevice: (a: any, b: number, c: number) => [number, number, number];
     readonly e2eedevice_createFromHandoff: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly e2eedevice_createFromPasskey: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
-    readonly e2eedevice_createGroup: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_createGroup: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly e2eedevice_deviceId: (a: number) => [number, number];
     readonly e2eedevice_deviceKey: (a: number) => [number, number];
     readonly e2eedevice_discardCommit: (a: number, b: number, c: number) => [number, number];
@@ -333,9 +353,10 @@ export interface InitOutput {
     readonly e2eedevice_isGroup: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_joinDm: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_joinGroup: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eedevice_keyPackageDevice: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_keyPackages: (a: number, b: number) => [number, number, number];
     readonly e2eedevice_lastResortKeyPackage: (a: number) => [number, number, number, number];
-    readonly e2eedevice_letBackIn: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly e2eedevice_letBackIn: (a: number, b: number, c: number, d: number, e: number, f: any, g: any) => [number, number, number];
     readonly e2eedevice_members: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_open: (a: any) => [number, number, number];
     readonly e2eedevice_openAccountRecord: (a: number, b: number, c: number) => [number, number, number];
@@ -357,7 +378,7 @@ export interface InitOutput {
     readonly e2eedevice_setTagBudget: (a: number, b: number) => [number, number];
     readonly e2eedevice_setVerified: (a: number, b: number, c: number, d: number) => [number, number];
     readonly e2eedevice_signDeviceList: (a: number, b: any) => [number, number, number, number];
-    readonly e2eedevice_startDm: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_startDm: (a: number, b: number, c: number, d: any, e: any) => [number, number, number];
     readonly e2eedevice_unlockWithHandoff: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly e2eedevice_unlockWithPasskey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly e2eehandoffkey_new: () => [number, number, number];

@@ -27,6 +27,7 @@ import {
   type NoticeRecord,
   type PlainRecord,
 } from '../../shared/e2ee/types'
+import { keyPackageAdders } from '../../shared/e2ee/key-packages'
 
 const STATE = 'state'
 const PLAIN = 'plain'
@@ -285,15 +286,29 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   setVerified: (account: string, verified: boolean) => need().setVerified(account, verified),
   pin: (account: string) => need().pin(account),
   securityCode: (peer: string) => need().securityCode(peer),
-  startDm: (peer: string, keyPackages: Uint8Array[]) => need().startDm(peer, keyPackages),
+  // startDm, addDevices, createGroup and letBackIn take the devices the caller expects, from the
+  // device lists it checked, and refuse a call that leaves them out (wire.md 7.4.5).
+  ...keyPackageAdders(need),
+  /**
+   * The device each key package's own certificate names, after the leaf check; null for a
+   * package that fails it. Pins nothing.
+   */
+  keyPackageDevices(keyPackages: Uint8Array[]) {
+    const d = need()
+    return keyPackages.map((kp) => {
+      try {
+        return d.keyPackageDevice(kp) as { account: string; deviceId: string }
+      } catch {
+        return null
+      }
+    })
+  },
   joinDm: (welcome: Uint8Array) => need().joinDm(welcome),
   groups: () => need().groups(),
   members: (groupId: string) => need().members(groupId),
   epoch: (groupId: string) => need().epoch(groupId),
   isActive: (groupId: string) => need().isActive(groupId),
   forgetGroup: (groupId: string) => need().forgetGroup(groupId),
-  addDevices: (groupId: string, keyPackages: Uint8Array[]) =>
-    need().addDevices(groupId, keyPackages),
   removeDevices: (groupId: string, devices: { account: string; deviceId: string }[]) =>
     need().removeDevices(groupId, devices),
   selfUpdate: (groupId: string) => need().selfUpdate(groupId),
@@ -303,13 +318,10 @@ const methods: Record<string, (...args: never[]) => unknown> = {
 
   // Groups of several accounts, and the in-band log (wire.md section 7).
   coreConversations: () => need().conversations(),
-  createGroup: (title: string, keyPackages: Uint8Array[]) => need().createGroup(title, keyPackages),
   joinGroup: (welcome: Uint8Array) => need().joinGroup(welcome),
   groupSettings: (groupId: string) => need().groupSettings(groupId),
   isGroup: (groupId: string) => need().isGroup(groupId),
   removeAccounts: (groupId: string, accounts: string[]) => need().removeAccounts(groupId, accounts),
-  letBackIn: (groupId: string, account: string, keyPackages: Uint8Array[]) =>
-    need().letBackIn(groupId, account, keyPackages),
   setGroupTitle: (groupId: string, title: string) => need().setGroupTitle(groupId, title),
   setAdmin: (groupId: string, account: string, admin: boolean) =>
     need().setAdmin(groupId, account, admin),
