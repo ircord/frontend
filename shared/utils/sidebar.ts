@@ -4,16 +4,20 @@
  */
 import type { Conversation } from '../types/chat'
 
+/** Whether the conversation list shows a conversation as a channel: not a party, not a person. */
+export const isChannelRow = (c: Pick<Conversation, 'kind' | 'party'>) =>
+  c.kind === 'channel' && !c.party
+
 /**
- * Which section of the conversation list shows a conversation. Every channel of the server is
- * under Channels, an encrypted group's channel too. Direct messages and parties are under
- * Direct messages. Favorites come first, whatever their kind.
+ * Which section of the conversation list shows a conversation. Favorites come first, whatever
+ * their kind. Other channels go under Channels, encrypted groups too. Direct messages and
+ * parties go under Direct messages.
  */
 export function conversationSection(
   c: Pick<Conversation, 'kind' | 'party' | 'favorite'>,
 ): 'favorites' | 'channels' | 'directs' {
   if (c.favorite) return 'favorites'
-  return c.kind === 'channel' && !c.party ? 'channels' : 'directs'
+  return isChannelRow(c) ? 'channels' : 'directs'
 }
 
 /** Most collapsed sections remembered on a device; the oldest are forgotten first. */

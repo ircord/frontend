@@ -1,7 +1,7 @@
 <script setup lang="ts" vapor>
 import type { Conversation } from '../../../shared/types/chat'
 import { channelShortcuts, chordLabel, chordUsers, isMac } from '../../../shared/utils/shortcuts'
-import { conversationSection } from '../../../shared/utils/sidebar'
+import { conversationSection, isChannelRow } from '../../../shared/utils/sidebar'
 import { isConversationPath } from '../../../shared/utils/workspace-routes'
 const emit = defineEmits<{ expand: [] }>()
 const { t, n } = useI18n()
@@ -59,7 +59,7 @@ const tools = computed(() => [
 /** Direct messages follow the numbered channels, unnumbered, in the sidebar's order. */
 const order = useSidebarOrder()
 const directs = computed(() => [
-  ...order.items(chat.networkId, 'favorites').filter((c) => c.kind === 'direct' || c.party),
+  ...order.items(chat.networkId, 'favorites').filter((c) => !isChannelRow(c)),
   ...(chat.data?.conversations ?? []).filter(
     (c) => c.networkId === chat.networkId && conversationSection(c) === 'directs',
   ),

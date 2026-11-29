@@ -33,8 +33,7 @@ export function useSidebarOrder() {
   const collator = sharedCollator(undefined, { numeric: true, sensitivity: 'base' })
   const byName = (a: Conversation, b: Conversation) => collator.compare(name(a), name(b))
 
-  /** Which section lists a conversation in the sidebar. Encrypted groups go with channels. */
-  const sectionOf = (c: Conversation) => conversationSection(c)
+  const sectionOf = conversationSection
   const stored = (networkId: string, section: SortableSection) =>
     preferences.preferences.sidebarOrder[sectionKey(networkId, section)]
   const custom = (networkId: string, section: string) =>

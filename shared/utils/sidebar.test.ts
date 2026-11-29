@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Conversation } from '../types/chat'
-import { groupChannel } from '../e2ee/types'
 import { conversationSection } from './sidebar'
+
+// Conversations carry channel names without their `#`.
+const groupName = `e2ee-${'0123456789abcdef'.repeat(2)}`
 
 const conversation = (over: Partial<Conversation>): Conversation => ({
   id: 'c1',
   networkId: 'net',
   kind: 'channel',
-  name: '#ircord',
+  name: 'ircord',
   topic: '',
   unreadCount: 0,
   mentionCount: 0,
@@ -19,9 +21,8 @@ const conversation = (over: Partial<Conversation>): Conversation => ({
 })
 
 test('an encrypted group is listed with the channels of its server', () => {
-  const group = conversation({ name: groupChannel('0123456789abcdef0123456789abcdef') })
-  assert.equal(conversationSection(group), 'channels')
-  assert.equal(conversationSection(conversation({ name: '#ircord' })), 'channels')
+  assert.equal(conversationSection(conversation({ name: groupName })), 'channels')
+  assert.equal(conversationSection(conversation({ name: 'ircord' })), 'channels')
 })
 
 test('direct messages and parties are listed under direct messages', () => {
@@ -31,9 +32,5 @@ test('direct messages and parties are listed under direct messages', () => {
 })
 
 test('a favorite is listed under favorites, an encrypted group too', () => {
-  const group = conversation({
-    name: groupChannel('0123456789abcdef0123456789abcdef'),
-    favorite: true,
-  })
-  assert.equal(conversationSection(group), 'favorites')
+  assert.equal(conversationSection(conversation({ name: groupName, favorite: true })), 'favorites')
 })
