@@ -37,14 +37,29 @@ export function handoffRequest(query: Record<string, unknown>) {
  * The unlock page's query (/desktop/unlock), for an app that is signed in already: its loopback
  * port, its one-time public key, and optionally the passkeys' relying-party ID (`rp`), which the
  * app reads from the list of passkeys that can add devices.
+ *
+ * To turn a passkey on (docs/wire.md 12.5.1 in ircord/e2ee), the app also sends the ID of the
+ * hand-off it created (`handoff`, 16 bytes in base64url) and the passkey it is for (`passkey`).
+ * One without the other makes the query invalid. The hand-off's secret is never in the query.
  */
 export function unlockRequest(query: Record<string, unknown>) {
   const port = portOf(query)
   const unlock = unlockKey(text(query, 'unlock'))
   const rp = text(query, 'rp')
+  const handoff = text(query, 'handoff')
+  const passkey = text(query, 'passkey')
   if (Number.isNaN(port) || !unlock) return null
   if (rp && !/^[a-z0-9.-]{1,253}$/.test(rp)) return null
-  return { port, unlock, ...(rp && { rpId: rp }) }
+  if (handoff || passkey) {
+    if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(handoff)) return null
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(passkey)) return null
+  }
+  return {
+    port,
+    unlock,
+    ...(rp && { rpId: rp }),
+    ...(handoff && { turnOn: { handoff, passkey } }),
+  }
 }
 
 type CallbackResult =

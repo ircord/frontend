@@ -5,13 +5,18 @@ const { titleBar } = usePlatform()
 const route = useRoute()
 const { t } = useI18n()
 const $t = t
+/** A page's `sessionless` meta: a flag, or a function of the route for a page with two modes. */
+const sessionless = computed(() => {
+  const value = route.meta.sessionless
+  return typeof value === 'function' ? !!value(route) : !!value
+})
 </script>
 <template>
   <div :class="titleBar ? 'desktop-window' : 'contents'">
     <DesktopTitleBar v-if="titleBar" />
     <!-- A page that needs no session, such as the desktop app's passkey unlock, shows whether or
          not this browser is signed in, with its own prompt host. -->
-    <template v-if="route.meta.sessionless">
+    <template v-if="sessionless">
       <slot />
       <PromptDialog />
     </template>

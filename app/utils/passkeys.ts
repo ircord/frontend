@@ -7,7 +7,7 @@ import {
   type PasskeySecret,
 } from '../../shared/webauthn'
 import type { components } from '../../shared/generated/api'
-import { toBase64 } from '../../shared/e2ee/codec'
+import { fromBase64, toBase64 } from '../../shared/e2ee/codec'
 import { holdSecret, keepSecretThroughReload } from './passkey-secret'
 
 type Schema = components['schemas']
@@ -140,6 +140,32 @@ export class NoPasskeySecret extends Error {
     super('The passkey gave no secret for encrypted chats.')
     this.name = 'NoPasskeySecret'
   }
+}
+
+/**
+ * Takes a desktop app's hand-off secret for turning a passkey on (docs/wire.md 12.5.1 in
+ * ircord/e2ee). The server's challenge allows only the hand-off's passkey and requires user
+ * verification; the one prompt also asks for the passkey's secret, which is removed before the
+ * assertion goes to the server. A passkey that gives no secret throws NoPasskeySecret before
+ * anything is sent, so the hand-off stays for another try. Returns the passkey's secret and the
+ * 32-byte hand-off secret, for sealing to the app only.
+ */
+export async function takeHandoffSecret(handoff: string) {
+  const { ceremony, options } = await apiClient().e2eePasskeyHandoffChallenge(handoff)
+  const publicKey = withPrf(requestOptions(options))
+  if (publicKey.allowCredentials?.length !== 1)
+    throw new Error('The server named no single passkey.')
+  const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null
+  if (!credential) throw new DOMException('No passkey was chosen.', 'NotAllowedError')
+  const secret = passkeySecret(credential)
+  if (!secret) throw new NoPasskeySecret()
+  const taken = await apiClient().e2eeTakePasskeyHandoff(handoff, {
+    ceremony,
+    credential: credentialJSON(credential),
+  })
+  const handoffSecret = fromBase64(taken.secret)
+  if (handoffSecret.length !== 32) throw new Error('The server sent a malformed hand-off secret.')
+  return { secret, handoffSecret }
 }
 
 /**

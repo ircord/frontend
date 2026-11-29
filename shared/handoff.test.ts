@@ -43,6 +43,28 @@ test('the unlock page needs a port and an app key, and takes a relying-party ID'
   assert.equal(unlockRequest({ port: '49152', unlock, rp: 'evil.example/' }), null)
 })
 
+test('the unlock page turns a passkey on only with both a hand-off ID and a passkey ID', () => {
+  const unlock = `${'Bq'.repeat(21)}c`
+  // 16 bytes of base64url: 22 characters, the last carrying 2 bits.
+  const handoff = `${'Ab'.repeat(10)}_w`
+  const passkey = 'pk_01-x'
+  assert.deepEqual(unlockRequest({ port: '49152', unlock, handoff, passkey }), {
+    port: 49152,
+    unlock,
+    turnOn: { handoff, passkey },
+  })
+  assert.equal(unlockRequest({ port: '49152', unlock, handoff }), null)
+  assert.equal(unlockRequest({ port: '49152', unlock, passkey }), null)
+  assert.equal(unlockRequest({ port: '49152', unlock, handoff: `${handoff}A`, passkey }), null)
+  assert.equal(
+    unlockRequest({ port: '49152', unlock, handoff: `${'Ab'.repeat(10)}_x`, passkey }),
+    null,
+  )
+  assert.equal(unlockRequest({ port: '49152', unlock, handoff, passkey: 'a/b' }), null)
+  assert.equal(unlockRequest({ port: '49152', unlock, handoff, passkey: 'a'.repeat(65) }), null)
+  assert.equal(unlockRequest({ port: '49152', handoff, passkey }), null)
+})
+
 test('the hand-off page returns to the app on 127.0.0.1 only', () => {
   assert.equal(
     handoffCallback(49152, { code: 'a b&c' }),

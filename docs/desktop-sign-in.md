@@ -61,14 +61,53 @@ There are two pages:
   The app shell it runs in still checks for a session, as on every page. It asks for any passkey
   of the server's domain, with a challenge of its own whose signature it discards. Add `rp={relying-party ID}`
   from `GET /api/v1/e2ee/passkey-wraps` when it differs from the server's host name. The callback
-  is `http://127.0.0.1:{port}/callback?unlock={sealed}`, or `?error=cancelled`.
+  is `http://127.0.0.1:{port}/callback?unlock={sealed}`, or `?error=cancelled`. With `handoff`
+  and `passkey`, the same page turns a passkey on instead
+  ([Turning a passkey on from the app](#turning-a-passkey-on-from-the-app)).
 
 The app must follow these rules, because anyone who learns the public key can seal a result to it:
 
 - Accept at most one result for each key pair. Forget the key pair after it, or after 5 minutes.
 - Use the result only to open a wrap that the server stores. A forged result then opens nothing.
-- Never seal a wrap under a result from these pages. The person turns a passkey on where the
-  browser prompts for it directly, in the web client.
+- Never seal a wrap under such a result. To turn a passkey on, use a hand-off with a secret, as
+  the next section describes.
+
+### Turning a passkey on from the app
+
+An app that holds the identity key can let one of the account's passkeys add devices
+([section 12.5.1][wire-12-5-1]). The browser page prompts for that passkey alone, with a challenge
+from the server. The server releases a one-time hand-off secret only for a valid assertion of that
+passkey, by a session of the same account. The page seals the secret with the passkey's secret, so
+the app knows that the result came from that prompt.
+
+1. Show the person the same trade-off and confirmation as the web client's switch in
+   Settings → Encryption.
+2. Make a one-time key pair, as above.
+3. Send `POST /api/v1/e2ee/passkey-handoffs` with `{ "passkeyId": … }` over the app's own
+   session. Keep `id` and `secret` from the response. The hand-off expires after 5 minutes.
+4. Open `{server origin}/desktop/unlock?port={port}&unlock={public key}&handoff={id}&passkey={passkeyId}`.
+   Never put the secret in the address.
+5. Read `unlock` from the callback's query, or `error=cancelled`.
+6. Open it once with the secret and the chosen passkey's credential ID:
+   `HandoffKey::open_with_secret` (wasm `E2eeHandoffKey.openWithSecret`). The core refuses a
+   result without the secret, with another secret, or of another passkey.
+7. Seal the wrap: `Device::seal_passkey_wrap_from_handoff` (wasm
+   `E2eeDevice.sealPasskeyWrapFromHandoff`).
+8. Upload the wrap and then the account record, as the web client does.
+
+The page needs the session of the app's account. Without one, it shows sign-in first. It then:
+
+1. Shows the passkey's name and the trade-off, and waits for **Turn on**.
+2. Sends `POST /api/v1/e2ee/passkey-handoffs/{id}/challenge`. The options allow only the hand-off's
+   passkey and require user verification.
+3. Prompts once with those options and the PRF extension (section 12.1).
+4. Removes the PRF result and sends the assertion to `POST /api/v1/e2ee/passkey-handoffs/{id}/take`.
+   The server returns the secret once and deletes the hand-off.
+5. Seals the PRF output, the credential ID and the secret to the app's key, as version 2.
+6. Goes to `http://127.0.0.1:{port}/callback?unlock={sealed}`.
+
+The page keeps the secret and the PRF output in memory only. It stores neither and sends the PRF
+output nowhere but into the sealed result.
 
 ### Desktop shell bridge
 
@@ -103,7 +142,17 @@ add devices. The shell signs in without `unlock`, then adds itself through `/des
 
 - A page without a valid `challenge` and `port` says the link is not complete. It returns nothing.
 - A sign-in page with an `unlock` that is not 32 bytes of base64url says the same.
-- An unlock page without a valid `port` and `unlock` says the same.
+- An unlock page without a valid `port` and `unlock` says the same. So does a page with only one
+  of `handoff` and `passkey`, or with a malformed one.
+- The turn-on page's account has no passkey with the ID in `passkey`: the browser is signed in to
+  another account. The page says so and offers no **Turn on**.
+- `404` from the challenge or take route: the hand-off expired, was taken, or belongs to another
+  account. The page says to start again from the app.
+- `409` from the take route: the challenge expired or was used. The page says to try again.
+- `422` from the take route: the assertion is of another passkey. The hand-off stays, and the page
+  says to try again with the named passkey.
+- The passkey gives no secret on the turn-on page: the page says that the passkey cannot add
+  devices. It sends nothing, and the hand-off stays.
 - `403` from the start route: the password is wrong or the confirmation expired. The page shows the error.
 - `401` from the exchange: the code expired, was used, or does not match the verifier. Start again.
 - `429` from either route: too many attempts. The start route allows 10 codes for each account in a
@@ -125,3 +174,4 @@ add devices. The shell signs in without `unlock`, then adds itself through `/des
 
 [wire-12]: https://github.com/ircord/e2ee/blob/main/docs/wire.md#12-adding-a-device-with-a-passkey
 [wire-12-5]: https://github.com/ircord/e2ee/blob/main/docs/wire.md#125-desktop-hand-off
+[wire-12-5-1]: https://github.com/ircord/e2ee/blob/main/docs/wire.md#1251-turning-a-passkey-on-from-a-desktop-app

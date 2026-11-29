@@ -1,9 +1,11 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const __wbg_e2eeauthenticatedunlock_free: (a: number, b: number) => void;
 export const __wbg_e2eedevice_free: (a: number, b: number) => void;
 export const __wbg_e2eehandoffkey_free: (a: number, b: number) => void;
 export const __wbg_e2eepasskeyunlock_free: (a: number, b: number) => void;
+export const e2eeauthenticatedunlock_credentialId: (a: number) => [number, number];
 export const e2eedevice_acceptIdentityChange: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const e2eedevice_account: (a: number) => [number, number];
 export const e2eedevice_addDevices: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
@@ -60,6 +62,7 @@ export const e2eedevice_removeUnlisted: (a: number, b: number, c: number, d: num
 export const e2eedevice_sealAccountRecord: (a: number, b: number, c: number) => [number, number, number, number];
 export const e2eedevice_sealIdentityFor: (a: number, b: number, c: number) => [number, number, number, number];
 export const e2eedevice_sealPasskeyWrap: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const e2eedevice_sealPasskeyWrapFromHandoff: (a: number, b: number) => [number, number, number, number];
 export const e2eedevice_securityCode: (a: number, b: number, c: number) => [number, number, number];
 export const e2eedevice_selfUpdate: (a: number, b: number, c: number) => [number, number, number];
 export const e2eedevice_setAdmin: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -72,6 +75,7 @@ export const e2eedevice_unlockWithHandoff: (a: number, b: number, c: number, d: 
 export const e2eedevice_unlockWithPasskey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
 export const e2eehandoffkey_new: () => [number, number, number];
 export const e2eehandoffkey_open: (a: number, b: number, c: number) => [number, number, number];
+export const e2eehandoffkey_openWithSecret: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
 export const e2eehandoffkey_publicKey: (a: number) => [number, number];
 export const e2eepasskeyunlock_credentialId: (a: number) => [number, number];
 export const envelopeClass: (a: number, b: number) => [number, number, number, number];
@@ -80,6 +84,7 @@ export const parsePasskeyWrap: (a: number, b: number) => [number, number, number
 export const passkeyPrfInput: () => [number, number];
 export const placeholderBody: () => [number, number];
 export const sealHandoff: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+export const sealHandoffWithSecret: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const tagName: () => [number, number];
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

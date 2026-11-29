@@ -760,7 +760,13 @@
     "done": "Return to the desktop app. You can close this tab.",
     "cancelled": "Cancelled. You can close this tab.",
     "invalid": "This link is not complete. Start again from the desktop app.",
-    "unsupported": "This browser cannot use passkeys. Open this page in another browser."
+    "unsupported": "This browser cannot use passkeys. Open this page in another browser.",
+    "turnOnTitle": "Let a passkey add devices?",
+    "turnOnBody": "You are signed in here as {username}. The IRCord desktop app asks to let this passkey add devices to your encrypted chats. Only the app can read what the passkey gives.",
+    "otherAccount": "The desktop app asks for a passkey that {username} does not have. Sign in here to the account the app uses, then start again from the app.",
+    "handoffGone": "This request expired, was used already, or is for another account. Start again from the desktop app.",
+    "challengeExpired": "The passkey check expired. Try again.",
+    "wrongPasskey": "That is not the passkey the desktop app asks for. Try again with “{name}”."
   },
   "shortcuts": {
     "groups": {
