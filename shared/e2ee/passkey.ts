@@ -30,6 +30,8 @@ export interface RecordVerified {
 /** The account record's JSON. Fields this client does not know are kept when it rewrites it. */
 export interface AccountRecordJson {
   verified?: RecordVerified[]
+  /** Marks a device removed, with when, so an older "verified" does not bring them back. */
+  unverified?: RecordVerified[]
   conversations?: (Partial<ConversationRecord> & Record<string, unknown>)[]
   devices?: RecordDevice[]
   [field: string]: unknown
@@ -95,33 +97,45 @@ const atOf = (value: unknown) => {
  * Merges this device's changes into the server's record, keeping fields this client does not
  * know (wire.md 12.4).
  *
- * - Marks: only what this device changed counts. A device that never verified someone does not
- *   remove another device's mark, and one that saw a mark removed does not bring it back. When
- *   both changed the same account, the newer change wins.
+ * - Marks: only what this device changed counts, and per account the newest of the record's mark,
+ *   the record's removal and this device's change wins. A removed mark stays in the record as a
+ *   removal (`unverified`, a field older readers ignore), so another device's older "verified"
+ *   does not bring it back. A device that never changed a mark does not touch it.
  * - Conversations: this device's record wins unless the server's is newer by `at`.
  * - Devices: entries are added or updated, and with `current` those of devices the account no
- *   longer has are dropped. With `now`, conversations turned off more than RECORD_OFF_KEEP ago
- *   are dropped, so the record does not only grow.
+ *   longer has are dropped. With `now`, conversations turned off and removals of marks more than
+ *   RECORD_OFF_KEEP old are dropped, so the record does not only grow.
  */
 export function mergeRecord(server: AccountRecordJson, update: RecordUpdate): AccountRecordJson {
-  const serverMarks = list<RecordVerified>(server.verified).filter(
-    (v) => typeof v?.account === 'string' && typeof v.identityKey === 'string',
-  )
-  const changes = new Map<string, MarkChange>()
+  type Entry = { mark: RecordVerified; verified: boolean; at: number; mine: boolean }
+  const newest = new Map<string, Entry>()
+  const offer = (account: string, entry: Entry) => {
+    const key = account.toLowerCase()
+    const held = newest.get(key)
+    // On equal times this device's change wins: it is the one being written.
+    if (!held || entry.at > held.at || (entry.at === held.at && entry.mine)) newest.set(key, entry)
+  }
+  const valid = (v: RecordVerified | undefined): v is RecordVerified =>
+    typeof v?.account === 'string' && typeof v.identityKey === 'string'
+  for (const v of list<RecordVerified>(server.verified).filter(valid))
+    offer(v.account, { mark: v, verified: true, at: atOf(v), mine: false })
+  for (const v of list<RecordVerified>(server.unverified).filter(valid))
+    offer(v.account, { mark: v, verified: false, at: atOf(v), mine: false })
   for (const m of update.marks) {
-    const key = m.account.toLowerCase()
-    if (m.at >= (changes.get(key)?.at ?? -1)) changes.set(key, m)
+    const old = newest.get(m.account.toLowerCase())?.mark
+    offer(m.account, {
+      mark: { ...old, account: m.account, identityKey: m.identityKey, at: m.at },
+      verified: m.verified,
+      at: m.at,
+      mine: true,
+    })
   }
-  const verified: RecordVerified[] = serverMarks.filter((v) => {
-    const change = changes.get(v.account.toLowerCase())
-    return !change || atOf(v) > change.at
-  })
-  for (const [key, m] of changes) {
-    if (!m.verified) continue
-    const old = serverMarks.find((v) => v.account.toLowerCase() === key)
-    if (old && atOf(old) > m.at) continue
-    verified.push({ ...old, account: m.account, identityKey: m.identityKey, at: m.at })
-  }
+  const entries = [...newest.values()]
+  const verified = entries.filter((e) => e.verified).map((e) => e.mark)
+  const unverified = entries
+    .filter((e) => !e.verified)
+    .filter((e) => update.now === undefined || update.now - e.at < RECORD_OFF_KEEP)
+    .map((e) => e.mark)
 
   const serverConversations = list<Record<string, unknown>>(server.conversations).filter(
     (c) => typeof c?.conversationId === 'string',
@@ -147,6 +161,7 @@ export function mergeRecord(server: AccountRecordJson, update: RecordUpdate): Ac
   return {
     ...server,
     verified,
+    unverified,
     conversations,
     devices: [...devices.values()].filter((d) => !current || current.has(d.deviceId)),
   }
@@ -211,6 +226,68 @@ export function nextDeviceList(input: {
   }
   const next = new Set([...base, ...fold(input.approved)].filter((d) => directory.has(d)))
   return [...next].sort()
+}
+
+/**
+ * The arguments of nextDeviceList from what a device has at hand: the server's list after this
+ * device checked it (undefined when there is none, or it did not check), the server's directory,
+ * and what this browser remembers. The directory only ever bounds the list; it never stands in
+ * for the checked list.
+ *
+ * A device from before this browser remembered seeing lists has no such note. When it was
+ * registered and the directory names other devices too, the account had a list then, so a
+ * missing one now is withheld, not new.
+ */
+export function deviceListInputs(input: {
+  checked?: readonly string[]
+  directory: readonly string[]
+  self: string
+  local: {
+    sawList: boolean
+    wasListed: boolean
+    wasRegistered: boolean
+    approved: readonly string[]
+  }
+}): Parameters<typeof nextDeviceList>[0] {
+  const self = input.self.toLowerCase()
+  const others = input.directory.some((d) => d.toLowerCase() !== self)
+  return {
+    checked: input.checked,
+    directory: input.directory,
+    self: input.self,
+    seenList: input.local.sawList || (input.local.wasRegistered && others),
+    wasListed: input.local.wasListed,
+    approved: input.local.approved,
+  }
+}
+
+/** How long this device vouches for a device it approved that no list names yet. */
+export const APPROVED_KEEP = 24 * 60 * 60_000
+
+/** A note this browser keeps for one device of the account only. */
+export interface DeviceNote<T> {
+  device: string
+  value: T
+}
+/** The note's value when it belongs to `device`, otherwise `fallback`. */
+export function noteFor<T>(note: unknown, device: string | undefined, fallback: T): T {
+  const n = note as DeviceNote<T> | null | undefined
+  return n && typeof n === 'object' && device && n.device === device ? n.value : fallback
+}
+
+/** Approvals still waiting to be listed: fresh ones only, without those a list named. */
+export function pendingApprovals(
+  approved: readonly { deviceId: string; at: number }[],
+  now: number,
+  named: ReadonlySet<string> = new Set(),
+) {
+  return approved.filter(
+    (a) =>
+      typeof a?.deviceId === 'string' &&
+      typeof a.at === 'number' &&
+      now - a.at < APPROVED_KEEP &&
+      !named.has(a.deviceId.toLowerCase()),
+  )
 }
 
 /**

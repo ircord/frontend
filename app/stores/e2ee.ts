@@ -59,6 +59,9 @@ import {
   type LetInState,
   mergeRecord,
   nextDeviceList,
+  deviceListInputs,
+  noteFor,
+  pendingApprovals,
   parseRecord,
   RECORD_MAX_BYTES,
   recordDevices,
@@ -445,14 +448,19 @@ export const useE2eeStore = defineStore('e2ee', () => {
           ).catch(() => undefined)
         : undefined
       if (current) noteChecked(current.devices)
-      const ids = nextDeviceList({
-        checked: current?.devices,
-        directory: directoryIds,
-        self,
-        seenList: sawList(),
-        wasListed: wasListed(),
-        approved: approvedPending(),
-      })
+      const ids = nextDeviceList(
+        deviceListInputs({
+          checked: current?.devices,
+          directory: directoryIds,
+          self,
+          local: {
+            sawList: sawList(),
+            wasListed: wasListed(),
+            wasRegistered: wasRegistered(),
+            approved: approvedPending(),
+          },
+        }),
+      )
       if (!ids) return
       if (current && [...current.devices].map(fold).sort().join() === ids.join()) return
       const list = await call<Uint8Array>('signDeviceList', ids)
@@ -480,26 +488,41 @@ export const useE2eeStore = defineStore('e2ee', () => {
   const seenKey = () => `ircord.${auth.account?.id}.e2ee-seen-list`
   const sawList = () =>
     readLocal(seenKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
-  /** Devices this device approved with a code that no checked list names yet. */
+  /**
+   * Devices this device approved with a code that no checked list names yet, for a day at most,
+   * kept for this device only (a fresh start makes another).
+   */
   const approvedKey = () => `ircord.${auth.account?.id}.e2ee-approved`
-  const approvedPending = () =>
-    readLocal(approvedKey(), (v) =>
-      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [],
+  type Approval = { deviceId: string; at: number }
+  const approvals = (named?: ReadonlySet<string>) =>
+    pendingApprovals(
+      noteFor<Approval[]>(
+        readLocal(approvedKey(), (v) => v),
+        info.value.deviceId,
+        [],
+      ),
+      Date.now(),
+      named,
     )
+  const saveApprovals = (value: Approval[]) =>
+    writeLocal(approvedKey(), { device: info.value.deviceId, value })
+  const approvedPending = () => approvals().map((a) => a.deviceId)
   function noteChecked(devices: string[]) {
     const self = info.value.deviceId!
     writeLocal(seenKey(), self)
     const named = new Set(devices.map(fold))
     if (named.has(fold(self))) writeLocal(listedKey(), self)
-    const pending = approvedPending()
-    if (pending.some((d) => named.has(fold(d))))
-      writeLocal(
-        approvedKey(),
-        pending.filter((d) => !named.has(fold(d))),
-      )
+    saveApprovals(approvals(named))
   }
   function noteApproved(deviceId: string) {
-    writeLocal(approvedKey(), [...new Set([...approvedPending(), deviceId])])
+    saveApprovals([
+      ...approvals().filter((a) => a.deviceId !== deviceId),
+      { deviceId, at: Date.now() },
+    ])
+  }
+  /** A removed device is no longer vouched for. */
+  function forgetApproval(deviceId: string) {
+    saveApprovals(approvals().filter((a) => fold(a.deviceId) !== fold(deviceId)))
   }
   /** Whether this device's directory entry was published once (so a missing one was removed). */
   const registeredKey = () => `ircord.${auth.account?.id}.e2ee-registered`
@@ -1685,7 +1708,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
     }
     // A device a passkey added waits for a member to let it in, rather than replacing the group.
     if (record.letIn && Date.now() - record.letIn < LET_IN_WAIT)
-      throw new Error(t('encryption.passkey.waitingComposer'))
+      throw new Error(
+        t(
+          canStartOver(conversationId)
+            ? 'encryption.passkey.waitingComposerLong'
+            : 'encryption.passkey.waitingComposer',
+        ),
+      )
     // The group was forgotten after the other person started fresh: start a new one.
     const c = chat.data?.conversations.find((x) => x.id === conversationId)
     if (!c) throw new Error(t('encryption.composer.notReady'))
@@ -2805,7 +2834,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
    */
   const marksKey = () => `ircord.${auth.account?.id}.e2ee-mark-changes`
   const markChanges = () =>
-    readLocal(marksKey(), (v) => (Array.isArray(v) ? (v as MarkChange[]) : []))
+    noteFor<MarkChange[]>(
+      readLocal(marksKey(), (v) => v),
+      info.value.deviceId,
+      [],
+    ).filter((m) => typeof m?.account === 'string' && typeof m.at === 'number')
+  const saveMarks = (value: MarkChange[]) =>
+    writeLocal(marksKey(), { device: info.value.deviceId, value })
   async function noteMark(account: string) {
     const pin = await call<{ identityKey: Uint8Array; verified: boolean } | undefined>(
       'pin',
@@ -2818,10 +2853,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
       verified: pin.verified,
       at: Date.now(),
     }
-    writeLocal(marksKey(), [
-      ...markChanges().filter((m) => !sameAccount(m.account, account)),
-      change,
-    ])
+    saveMarks([...markChanges().filter((m) => !sameAccount(m.account, account)), change])
     scheduleRecord()
   }
   /** All of this device's marks, for a record that does not exist yet. */
@@ -2900,8 +2932,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
   }
   /** Forgets the mark changes a write carried; newer ones made meanwhile stay. */
   function clearMarks(written: MarkChange[]) {
-    writeLocal(
-      marksKey(),
+    saveMarks(
       markChanges().filter(
         (m) => !written.some((w) => sameAccount(w.account, m.account) && w.at === m.at),
       ),
@@ -3015,8 +3046,16 @@ export const useE2eeStore = defineStore('e2ee', () => {
     if (!generation) throw new Error(t('encryption.passkey.needsKey'))
     const wrap = await call<Uint8Array>('sealPasskeyWrap', secret.credentialId, secret.prf)
     await apiClient().e2eePutPasskeyWrap(passkeyId, { generation, wrap: toBase64(wrap) })
-    const list = await refreshWraps()
-    const stored = list?.passkeys.find((p) => p.passkeyId === passkeyId)
+    // A failed read proves nothing either way: the wrap stays, and the person tries again.
+    const list = await apiClient()
+      .e2eePasskeyWraps()
+      .catch(() => undefined)
+    if (!list) {
+      void refreshWraps()
+      throw new Error(t('encryption.passkey.checkFailed'))
+    }
+    wraps.value = list
+    const stored = list.passkeys.find((p) => p.passkeyId === passkeyId)
     if (!stored || !sameBytes(fromBase64(stored.credentialId), secret.credentialId)) {
       await apiClient()
         .e2eeDeletePasskeyWrap(passkeyId)
@@ -3268,6 +3307,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
 
   /** Removes another device of this account from encryption. */
   async function removeDevice(deviceId: string) {
+    forgetApproval(deviceId)
     await apiClient().e2eeDeleteDevice(deviceId)
     await flow(async () => {
       await removeSignedOutDevices(await call<{ groupId: string }[]>('coreConversations'))

@@ -10,9 +10,10 @@ import { fromBase64, sameBytes, toBase64 } from '../../shared/e2ee/codec'
  *
  * Signing in reloads the page, so a sign-in's secret crosses that one reload in this tab's
  * session storage, for at most a minute, and the next page takes it out as soon as it starts.
- * That is the trade for a sign-in without a second prompt: a browser may write session storage to
- * disk for session restore, so a crash in that window can leave the secret on this computer until
- * the tab's session ends. Only a passkey that can add devices is kept this way.
+ * That is the trade for a sign-in without a second prompt: the browser may write session storage
+ * to disk during normal use, for session restore, and a removed entry can stay in its files for a
+ * while. So the secret may reach this computer's disk on each such sign-in. Only a passkey that
+ * can add devices is kept this way.
  */
 const HOLD = 5 * 60_000
 const KEY = 'ircord.passkey-secret'

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  APPROVED_KEEP,
+  deviceListInputs,
   devicesToLetIn,
   dueToLetIn,
   encodedCounter,
@@ -9,7 +11,9 @@ import {
   letInDone,
   mergeRecord,
   nextDeviceList,
+  noteFor,
   parseRecord,
+  pendingApprovals,
   RECORD_OFF_KEEP,
   recordDevices,
 } from './passkey'
@@ -50,9 +54,10 @@ test('merging keeps what this device does not know and applies what it changed',
   })
   assert.deepEqual(merged.future, { kept: true })
   assert.deepEqual(merged.verified, [
-    { account: 'dave', identityKey: 'd0' },
     { account: 'Bob', identityKey: 'b1', note: 'x', at: 20 },
+    { account: 'dave', identityKey: 'd0' },
   ])
+  assert.deepEqual(merged.unverified, [{ account: 'carol', identityKey: 'c0', at: 20 }])
   assert.deepEqual(merged.conversations, [
     { conversationId: 'c1', groupId: device(1), peer: 'bob', on: false, extra: 1, at: 6 },
     { conversationId: 'c2', groupId: device(2), peer: 'erin', on: true },
@@ -70,8 +75,7 @@ test("a device that never changed a mark neither removes another device's nor br
   const server = { verified: [{ account: 'bob', identityKey: 'b0', at: 50 }] }
   // Device B pins bob unverified and never touched the mark: writing changes nothing for bob.
   assert.deepEqual(mergeRecord(server, { marks: [], conversations: [] }).verified, server.verified)
-  // Device A removed carol's mark; device B's older "verified" for carol does not bring it back.
-  const removed = { verified: [] }
+  // This device's own newer removal takes carol's older mark away.
   const stale = mergeRecord(
     { verified: [{ account: 'carol', identityKey: 'c0', at: 90 }] },
     {
@@ -79,13 +83,42 @@ test("a device that never changed a mark neither removes another device's nor br
       conversations: [],
     },
   )
-  assert.deepEqual(stale.verified, removed.verified)
-  // An older change loses to the server's newer mark.
-  const older = mergeRecord(server, {
-    marks: [{ account: 'bob', identityKey: 'b0', verified: false, at: 40 }],
+  assert.deepEqual(stale.verified, [])
+  // An older change loses to the server's newer mark, whichever way it goes, leaving one entry.
+  for (const verified of [false, true]) {
+    const older = mergeRecord(server, {
+      marks: [{ account: 'bob', identityKey: 'b0', verified, at: 40 }],
+      conversations: [],
+    })
+    assert.deepEqual(older.verified, server.verified)
+  }
+})
+
+test("a mark removed on one device does not come back from another device's older change", () => {
+  // Device B verified carol at 90 and has not written since; device A removes the mark at 100.
+  const afterA = mergeRecord(
+    { verified: [{ account: 'carol', identityKey: 'c0', at: 90 }] },
+    {
+      marks: [{ account: 'carol', identityKey: 'c0', verified: false, at: 100 }],
+      conversations: [],
+    },
+  )
+  // Once a passkey is on, device B writes its waiting change.
+  const afterB = mergeRecord(afterA, {
+    marks: [{ account: 'carol', identityKey: 'c0', verified: true, at: 90 }],
     conversations: [],
   })
-  assert.deepEqual(older.verified, server.verified)
+  assert.deepEqual(afterB.verified, [])
+  // A newer "verified" does bring it back.
+  const again = mergeRecord(afterB, {
+    marks: [{ account: 'carol', identityKey: 'c0', verified: true, at: 110 }],
+    conversations: [],
+  })
+  assert.deepEqual(again.verified, [{ account: 'carol', identityKey: 'c0', at: 110 }])
+  assert.deepEqual(again.unverified, [])
+  // Removals are pruned with the record's other old entries.
+  const pruned = mergeRecord(afterA, { marks: [], conversations: [], now: 100 + RECORD_OFF_KEEP })
+  assert.deepEqual(pruned.unverified, [])
 })
 
 test("the server's newer conversation wins, and old entries are pruned", () => {
@@ -195,6 +228,56 @@ test('the signed list drops signed-out devices and adds only this device and one
   assert.deepEqual(
     nextDeviceList({ ...base, seenList: false, wasListed: false, directory: [b, a] }),
     [a, b],
+  )
+})
+
+test('the signing inputs never take the directory for the checked list', () => {
+  const [a, b, gone] = [device(1), device(2), device(3)]
+  const local = { sawList: true, wasListed: true, wasRegistered: true, approved: [] }
+  const withList = deviceListInputs({ checked: [a, b], directory: [a, b, gone], self: a, local })
+  assert.deepEqual(withList.checked, [a, b])
+  assert.deepEqual(nextDeviceList(withList), [a, b])
+  const withheld = deviceListInputs({ directory: [a, b, gone], self: a, local })
+  assert.equal(withheld.checked, undefined)
+  assert.equal(nextDeviceList(withheld), undefined)
+})
+
+test('a device from before lists were remembered counts as having seen one', () => {
+  const [a, b, gone] = [device(1), device(2), device(3)]
+  const upgraded = { sawList: false, wasListed: false, wasRegistered: true, approved: [] }
+  // Registered, and the account has other devices: a missing list is withheld.
+  assert.equal(
+    nextDeviceList(deviceListInputs({ directory: [a, b, gone], self: a, local: upgraded })),
+    undefined,
+  )
+  // Alone in the directory: it starts the account's first list with itself.
+  assert.deepEqual(nextDeviceList(deviceListInputs({ directory: [a], self: a, local: upgraded })), [
+    a,
+  ])
+  // A device not registered yet has seen nothing.
+  assert.equal(
+    deviceListInputs({
+      directory: [a, b],
+      self: a,
+      local: { ...upgraded, wasRegistered: false },
+    }).seenList,
+    false,
+  )
+})
+
+test('approvals and other notes are kept for one device, and approvals expire', () => {
+  assert.deepEqual(noteFor({ device: 'd1', value: [1] }, 'd1', []), [1])
+  assert.deepEqual(noteFor({ device: 'd1', value: [1] }, 'd2', []), [])
+  assert.deepEqual(noteFor([1], 'd1', []), [])
+  const now = 10 * APPROVED_KEEP
+  const approved = [
+    { deviceId: device(1), at: now - 1 },
+    { deviceId: device(2), at: now - APPROVED_KEEP },
+    { deviceId: device(3), at: now - 2 },
+  ]
+  assert.deepEqual(
+    pendingApprovals(approved, now, new Set([device(3)])).map((a) => a.deviceId),
+    [device(1)],
   )
 })
 
