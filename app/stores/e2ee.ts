@@ -28,7 +28,12 @@ import {
   type CoreSettings,
   type DeviceRef,
 } from '../../shared/e2ee/group'
-import { pickKeyPackages, type CheckedList } from '../../shared/e2ee/key-packages'
+import {
+  listOutcome,
+  pickKeyPackages,
+  type CheckedList,
+  type ListOutcome,
+} from '../../shared/e2ee/key-packages'
 import {
   APPROVAL_MAILBOX,
   approvalQr,
@@ -472,6 +477,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
         if (status409(error)) continue
         throw error
       }
+      // The list just signed may name a device that a cached read did not.
+      listsRead.delete(fold(account.value))
       const kept = (await apiClient().e2eeOwnDirectory()).deviceList
       if (kept)
         await call<{ devices: string[] }>('checkDeviceList', fromBase64(kept.list))
@@ -1039,11 +1046,12 @@ export const useE2eeStore = defineStore('e2ee', () => {
         continue
       }
       if (!dir.deviceList) continue
-      const checked = await call<{ devices: string[] }>(
+      const checked = await call<{ account: string; devices: string[] }>(
         'checkDeviceList',
         fromBase64(dir.deviceList.list),
       ).catch(() => undefined)
       if (!checked) continue
+      if (sameAccount(checked.account, person)) noteListOf(person)
       for (const [groupId, view] of Object.entries(groups)) {
         if (!chats[groupId] || fellOut[groupId] || !isGroupAdmin(view, account.value)) continue
         // The person's own devices remove a signed-out device first. An admin steps in only
@@ -1591,7 +1599,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
       await pinPerson(peer, name)
       const claim = await apiClient().e2eeClaim(peer)
       const theirs = await pickClaimed(peer, claim.items)
-      if (!theirs.packages.length) throw new Error(keysMissingText(peer, name))
+      if (!theirs.packages.length) throw nothingToAdd(peer, name, theirs)
       const own = await claimOwnDevices()
       if (acrossServers.value) {
         await startChat(c, peer, theirs, own)
@@ -2157,7 +2165,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
       await pinPerson(person)
       const claim = await apiClient().e2eeClaim(person)
       const picked = await pickClaimed(person, claim.items)
-      if (!picked.packages.length) throw new Error(keysMissingText(person, person))
+      if (!picked.packages.length) throw nothingToAdd(person, person, picked)
       packages.push(...picked.packages)
       expected.push(...picked.expected)
       accounts.push(claim.account)
@@ -2461,11 +2469,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
         notices.value = notices.value.filter((n) => n.id !== notice.id)
         pins[notice.account] = { verified: false }
         await noteMark(notice.account)
+        forgetListOf(notice.account)
         client?.announce('notices')
       }
       const claim = await apiClient().e2eeClaim(person)
       // Their device list is signed by the new identity key: read it again.
       const picked = await pickClaimed(person, claim.items, undefined, true)
+      if (!picked.packages.length) throw nothingToAdd(person, person, picked)
       if (
         !(await commitChat(
           groupId,
@@ -2528,6 +2538,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
     pins[notice.account] = { verified: false }
     // A new identity is not verified: the record's mark for the old one goes.
     await noteMark(notice.account)
+    // Its new identity key signs a new device list, which this device has not seen yet.
+    forgetListOf(notice.account)
     checkedPeers.delete(notice.account)
     client?.announce('notices')
     // The replacement group's Welcome waited for this: join it, then read what it carried.
@@ -2724,6 +2736,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * accepted are left out: accepting one adds the account's missing devices.
    */
   async function addOwnDevice(deviceId: string) {
+    // The list that names the approved device was signed just now: read it, not a cached one.
+    listsRead.delete(fold(account.value))
     await flow(async () => {
       const list = await call<{ groupId: string }[]>('coreConversations')
       for (const group of list) {
@@ -2735,7 +2749,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         )
         if (members.some((m) => m.deviceId === deviceId && m.account === account.value)) continue
         // Each group needs its own single-use key package. The approved device is the one the
-        // package's certificate names, whatever the server labelled it.
+        // package's certificate names, whatever the server's label says.
         const claim = await apiClient().e2eeClaim(account.value)
         const picked = await pickClaimed(
           account.value,
@@ -3201,18 +3215,19 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * inside `flow`.
    */
   const letIn: LetInState = { since: new Map(), failed: new Map() }
-  const listsRead = new Map<string, { at: number; list?: CheckedList }>()
+  const listsRead = new Map<string, { at: number; outcome: ListOutcome }>()
   /**
-   * An account's newest signed device list, checked; undefined when it has none that checks. The
-   * account's own list is read once per sync pass; another account's directory may come over IRC
-   * from its server, so it is read every few minutes, or at once when the server says the account
-   * changed.
+   * What an account's newest signed device list says about which of its devices may be added
+   * (`listOutcome`). The account's own list is read once per sync pass; another account's
+   * directory may come over IRC from its server, so it is read every few minutes, or at once
+   * when the server says the account changed. A directory that did not answer is asked again
+   * next time.
    */
-  async function listedDevices(person: string): Promise<CheckedList | undefined> {
+  async function listedDevices(person: string): Promise<ListOutcome> {
     const key = person.toLowerCase()
     const own = sameAccount(person, account.value)
     const cached = listsRead.get(key)
-    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.list
+    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.outcome
     const dir = own
       ? await apiClient()
           .e2eeOwnDirectory()
@@ -3220,16 +3235,48 @@ export const useE2eeStore = defineStore('e2ee', () => {
       : await apiClient()
           .e2eeAccount(person)
           .catch(() => undefined)
-    let list: CheckedList | undefined
-    if (dir?.deviceList)
-      list = await call<CheckedList>('checkDeviceList', fromBase64(dir.deviceList.list)).catch(
-        () => undefined,
-      )
-    // A list must be the account's own: the server picks which list a directory carries.
-    if (list && !sameAccount(list.account, person)) list = undefined
-    if (own && list) noteChecked([...list.devices])
-    listsRead.set(key, { at: Date.now(), list })
-    return list
+    const checked = dir?.deviceList
+      ? await call<CheckedList>('checkDeviceList', fromBase64(dir.deviceList.list)).catch(
+          () => undefined,
+        )
+      : undefined
+    const outcome = listOutcome({
+      account: person,
+      answered: !!dir,
+      carried: !!dir?.deviceList,
+      checked,
+      seenBefore: own ? sawList() : sawListOf(person),
+    })
+    if ('list' in outcome) {
+      if (own) noteChecked([...outcome.list.devices])
+      else noteListOf(person)
+    }
+    if (dir) listsRead.set(key, { at: Date.now(), outcome })
+    return outcome
+  }
+  /**
+   * The other accounts whose device list this device checked, so that a directory without one
+   * is withholding it (`listOutcome`). Kept for this device only; an account that started fresh
+   * is forgotten, since its new identity key signs a new list.
+   */
+  const listsSeenKey = () => `ircord.${auth.account?.id}.e2ee-lists-seen`
+  const listsSeen = (): string[] => {
+    const value = noteFor<unknown>(
+      readLocal(listsSeenKey(), (v) => v),
+      info.value.deviceId,
+      [],
+    )
+    return Array.isArray(value) ? value.filter((a) => typeof a === 'string') : []
+  }
+  const saveListsSeen = (value: string[]) =>
+    writeLocal(listsSeenKey(), { device: info.value.deviceId, value })
+  const sawListOf = (person: string) => listsSeen().includes(fold(person))
+  function noteListOf(person: string) {
+    if (!sawListOf(person)) saveListsSeen([...listsSeen(), fold(person)])
+  }
+  function forgetListOf(person: string) {
+    listsRead.delete(fold(person))
+    saveListsSeen(listsSeen().filter((a) => a !== fold(person)))
   }
 
   /**
@@ -3237,6 +3284,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
    * (see `pickKeyPackages`): the core names the device of each package from its own certificate,
    * and only those that `person`'s checked device list names are kept. `want` narrows the
    * devices. With `fresh`, the list is read again, such as after `person` started fresh.
+   * `refused` says that their list could not be trusted, so nothing is kept.
    */
   async function pickClaimed(
     person: string,
@@ -3245,13 +3293,30 @@ export const useE2eeStore = defineStore('e2ee', () => {
     fresh = false,
   ) {
     if (fresh) listsRead.delete(person.toLowerCase())
-    const listed = await listedDevices(person)
+    const list = await listedDevices(person)
     const packages = items.map((i) => fromBase64(i.keyPackage))
-    const named = items.length
-      ? await call<(DeviceRef | null)[]>('keyPackageDevices', packages)
-      : []
-    const picked = pickKeyPackages({ account: person, items: packages, named, listed, want })
-    return { packages: picked.items, devices: picked.devices, expected: picked.expected }
+    const named =
+      items.length && !('refused' in list)
+        ? await call<(DeviceRef | null)[]>('keyPackageDevices', packages)
+        : []
+    const picked = pickKeyPackages({ account: person, items: packages, named, list, want })
+    return {
+      packages: picked.items,
+      devices: picked.devices,
+      expected: picked.expected,
+      refused: 'refused' in list,
+    }
+  }
+  /**
+   * The error for `person` when no key package of theirs can be added: their device list could
+   * not be checked, or they have no keys to claim.
+   */
+  function nothingToAdd(person: string, name: string, picked: { refused: boolean }) {
+    return new Error(
+      picked.refused
+        ? t('encryption.blocked.listUnchecked', { name })
+        : keysMissingText(person, name),
+    )
   }
   async function letInListedDevices(dms: { groupId: string; peer: string }[]) {
     if (!acrossServers.value) return
@@ -3273,8 +3338,10 @@ export const useE2eeStore = defineStore('e2ee', () => {
       if (!members) continue
       for (const person of accounts) {
         if (!person) continue
-        const listed = await listedDevices(person)
-        if (!listed) continue
+        const outcome = await listedDevices(person)
+        // Only a device a checked list names is let in.
+        if (!('list' in outcome)) continue
+        const listed = outcome.list
         const own = sameAccount(person, account.value)
         const due = dueToLetIn(
           devicesToLetIn(members, listed.account, listed.devices, self),

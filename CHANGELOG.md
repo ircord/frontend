@@ -11,7 +11,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ### Fixed
 
-- Encrypted chats now check each device's own keys before adding it, so a server cannot add a signed-out device, or another person's device, by labelling its keys as a device the person uses.
+- Encrypted chats now add only the devices on a person's checked device list, identified by each device's own keys. A server can no longer add a signed-out device or another person's device by mislabeling its keys. It also cannot do so by sending an older device list, or by holding back a list your device already checked.
 
 ## v0.13.1 — 2026-11-29
 

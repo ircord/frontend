@@ -19,6 +19,37 @@ export interface CheckedList {
 const fold = (id: string) => id.toLowerCase()
 
 /**
+ * Which devices of an account may be added, as far as its device list says:
+ * - `list`: the newest list, checked. Only the devices it names.
+ * - `none`: the account never published a list that this device saw. Any device whose own
+ *   certificate names the account, since nothing says which of its devices are current.
+ * - `refused`: the list cannot be trusted now, so no device. The directory did not answer, or
+ *   its list failed the core's check (an older list than one this device saw, say), or it is
+ *   another account's, or it carries none although this device checked one of the account
+ *   before (the server withholds it).
+ */
+export type ListOutcome = { list: CheckedList } | { none: true } | { refused: true }
+
+/**
+ * Decides the `ListOutcome` of what an account's directory returned. `checked` is the core's
+ * check of the directory's list, or undefined when the check threw. `seenBefore` says whether
+ * this device checked a list of the account before: only an account without one may count as
+ * having none, so a server cannot turn a list it withholds into "any device".
+ */
+export function listOutcome(input: {
+  account: string
+  answered: boolean
+  carried: boolean
+  checked?: CheckedList
+  seenBefore: boolean
+}): ListOutcome {
+  if (!input.answered) return { refused: true }
+  if (!input.carried) return input.seenBefore ? { refused: true } : { none: true }
+  if (!input.checked || !sameAccount(input.checked.account, input.account)) return { refused: true }
+  return { list: input.checked }
+}
+
+/**
  * Picks the claimed key packages of `account` to add, and the devices to pass the core as
  * expected.
  *
@@ -27,20 +58,21 @@ const fold = (id: string) => id.toLowerCase()
  * item is never read.
  *
  * With a checked list, a package is kept only when its certificate names a device of that list,
- * and the expected devices are the list's devices. Without one (the account published none, or
- * this server does not carry device lists), a package is kept only when its certificate names
- * `account`, and the expected devices are the devices those packages name. Either way, `want`
- * narrows the devices, such as to the ones a conversation lacks, and one package per device is
- * kept.
+ * and the expected devices are the list's devices. When the account has none (`listOutcome`), a
+ * package is kept only when its certificate names `account`, and the expected devices are the
+ * devices those packages name. A refused list keeps nothing. `want` narrows the devices, such as
+ * to the ones a conversation lacks, and one package per device is kept.
  */
 export function pickKeyPackages<T>(input: {
   account: string
   items: readonly T[]
   named: readonly (DeviceRef | null | undefined)[]
-  listed?: CheckedList
+  list: ListOutcome
   want?: (deviceId: string) => boolean
 }): { items: T[]; devices: DeviceRef[]; expected: DeviceRef[] } {
-  const { account, listed, want = () => true } = input
+  const { account, want = () => true } = input
+  if ('refused' in input.list) return { items: [], devices: [], expected: [] }
+  const listed = 'list' in input.list ? input.list.list : undefined
   const allowed = listed && new Set(listed.devices.map(fold).filter(want))
   const items: T[] = []
   const devices: DeviceRef[] = []

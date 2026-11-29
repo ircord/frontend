@@ -15,6 +15,7 @@
       "peerNoKeys": "{name} has not set up encryption yet.",
       "peerNoKeysAcross": "{name} has not set up encryption yet, or their IRCord server does not support encrypted chats with other servers yet.",
       "peerNoAnswer": "{name}'s IRCord server did not answer. Try again later.",
+      "listUnchecked": "IRCord could not check {name}'s list of devices. Try again later.",
       "deviceNotReady": "Set up encryption on this device first.",
       "bot": "Bots cannot take part in encrypted chats."
     },
