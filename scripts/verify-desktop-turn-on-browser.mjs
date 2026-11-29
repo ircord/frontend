@@ -4,13 +4,16 @@
 // /desktop/unlock with the hand-off's ID, and opens the result with the encryption core.
 //
 // 1. Without a session, the page shows sign-in first.
-// 2. With the account's session, the page shows the trade-off and asks for that passkey alone.
+// 2. While the server policy loads, with passkeys off, or when the passkey list fails, the page
+//    never claims another account; a failed list offers Try again. A challenge that does not
+//    name exactly one passkey is refused before any prompt.
+// 3. With the account's session, the page shows the trade-off and asks for that passkey alone.
 //    An assertion of another passkey is refused, and the hand-off stays for another try. Then
 //    the right passkey turns it on: the app opens the result with its secret, and only for the
 //    passkey it chose.
-// 3. Another account's browser sees that the passkey is not its own, and the server refuses it
+// 4. Another account’s browser sees that the passkey is not its own, and the server refuses it
 //    the hand-off even with a passkey of its own.
-// 4. An authenticator without PRF says that the passkey cannot add devices, and leaves the
+// 5. An authenticator without PRF says that the passkey cannot add devices, and leaves the
 //    hand-off in place.
 //
 // Needs a backend with encryption and passkeys on (IRCORD_E2EE=experimental), whose public URL
@@ -39,11 +42,22 @@ const step = (text) => console.log(`- ${text}`)
 const b64url = (bytes) => Buffer.from(bytes).toString('base64url')
 const bytes = (base64) => Buffer.from(base64, 'base64')
 
-/** A desktop app's loopback listener: it waits for one GET /callback. */
+/**
+ * A desktop app's loopback listener: it waits for one GET /callback. `query` rejects after 30 s,
+ * so a page that never calls back fails the check instead of hanging it.
+ */
 function loopback() {
   return new Promise((ready) => {
     let resolveQuery
-    const query = new Promise((r) => (resolveQuery = r))
+    const query = new Promise((resolve, reject) => {
+      resolveQuery = resolve
+      setTimeout(
+        () => reject(new Error('the page never called back; see the screenshots')),
+        30_000,
+      ).unref()
+    })
+    // Only the awaited listeners count as unhandled.
+    query.catch(() => {})
     const server = createServer((req, res) => {
       const target = new URL(req.url, 'http://127.0.0.1')
       if (target.pathname !== '/callback') return res.writeHead(404).end()
@@ -209,14 +223,83 @@ try {
     if (r.url().includes('/api/v1/e2ee/passkey-handoffs')) sent.push(r.postData() ?? '')
   })
 
-  step('alice’s browser shows the trade-off for “Laptop”')
   const handoff = await createHandoff(app, laptop)
   const key = new core.E2eeHandoffKey()
   const back = await loopback()
-  await alice.page.goto(turnOnUrl(back.port, key, handoff.id, laptop))
+  const page = turnOnUrl(back.port, key, handoff.id, laptop)
+
+  step('while the server policy loads, the page claims no other account')
+  await alice.page.route('**/api/v1/auth/registration', async (route) => {
+    await new Promise((r) => setTimeout(r, 3000))
+    // The page may have moved on by then.
+    await route.continue().catch(() => {})
+  })
+  await alice.page.goto(page)
+  await alice.page.locator('[data-desktop-turn-on]').waitFor()
+  for (let i = 0; i < 4; i++) {
+    assert(
+      (await alice.page.locator('[data-desktop-other-account]').count()) === 0,
+      'the page said “another account” while the server policy loaded',
+    )
+    await alice.page.waitForTimeout(500)
+  }
+  await alice.page.unroute('**/api/v1/auth/registration')
+
+  step('a server with passkeys off says so, not “another account”')
+  await alice.page.route('**/api/v1/auth/registration', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), passkeys: false } })
+  })
+  await alice.page.goto(page)
+  await alice.page.locator('[data-desktop-passkeys-off]').waitFor()
+  assert(
+    (await alice.page.locator('[data-desktop-other-account]').count()) === 0,
+    'passkeys off said “another account”',
+  )
+  await alice.page.unroute('**/api/v1/auth/registration')
+
+  step('a failed passkey list shows the error and Try again')
+  await alice.page.route('**/api/v1/auth/passkeys', (route) =>
+    route.fulfill({ status: 500, json: { title: 'Internal Server Error', detail: 'list failed' } }),
+  )
+  await alice.page.goto(page)
+  await alice.page.locator('[data-desktop-load-failed]').getByText('list failed').waitFor()
+  assert(
+    (await alice.page.locator('[data-desktop-other-account]').count()) === 0,
+    'a failed list said “another account”',
+  )
+  await alice.page.unroute('**/api/v1/auth/passkeys')
+  await alice.page.getByRole('button', { name: 'Try again' }).click()
+
+  step('alice’s browser shows the trade-off for “Laptop”')
   await alice.page.getByRole('heading', { name: 'Let “Laptop” add devices?' }).waitFor()
   await alice.page.getByText(/can add a new device to your encrypted chats by itself/).waitFor()
   await shot(alice, '01-trade-off')
+
+  step('a challenge that does not name exactly one passkey is refused before any prompt')
+  for (const ids of [[], [laptopCredential, phoneCredential]]) {
+    let taken = 0
+    const count = (route) => {
+      taken++
+      return route.continue()
+    }
+    await alice.page.route('**/passkey-handoffs/*/take', count)
+    await alice.page.route('**/passkey-handoffs/*/challenge', async (route) => {
+      const response = await route.fetch()
+      const body = await response.json()
+      body.options.allowCredentials = ids.map((c) => ({
+        type: 'public-key',
+        id: b64url(bytes(c.credentialId)),
+      }))
+      await route.fulfill({ response, json: body })
+    })
+    await alice.page.getByRole('button', { name: 'Turn on' }).click()
+    await alice.page.getByText('The server sent a request that IRCord cannot use.').waitFor()
+    assert(taken === 0, `a challenge naming ${ids.length} passkeys reached the take route`)
+    await alice.page.unroute('**/passkey-handoffs/*/challenge')
+    await alice.page.unroute('**/passkey-handoffs/*/take', count)
+  }
+  await shot(alice, '01b-malformed-challenge')
 
   step('an assertion of another passkey is refused, and the hand-off stays')
   // Point the prompt at "Phone" instead: the server checks the hand-off's passkey only.
@@ -229,7 +312,7 @@ try {
     await route.fulfill({ response, json: body })
   })
   await alice.page.getByRole('button', { name: 'Turn on' }).click()
-  await alice.page.getByText('That is not the passkey the desktop app asks for.').waitFor()
+  await alice.page.getByText('The passkey check did not pass. Try again with “Laptop”.').waitFor()
   await shot(alice, '02-other-passkey')
   await alice.page.unroute('**/passkey-handoffs/*/challenge')
 

@@ -146,11 +146,17 @@ add devices. The shell signs in without `unlock`, then adds itself through `/des
   of `handoff` and `passkey`, or with a malformed one.
 - The turn-on page's account has no passkey with the ID in `passkey`: the browser is signed in to
   another account. The page says so and offers no **Turn on**.
+- The server has passkeys turned off: the turn-on page says so and offers no **Turn on**.
+- The server policy or the passkey list cannot be read: the turn-on page shows the error and
+  **Try again**.
 - `404` from the challenge or take route: the hand-off expired, was taken, or belongs to another
-  account. The page says to start again from the app.
+  account, or the server has encryption or passkeys turned off. The page says to start again from
+  the app.
 - `409` from the take route: the challenge expired or was used. The page says to try again.
-- `422` from the take route: the assertion is of another passkey. The hand-off stays, and the page
-  says to try again with the named passkey.
+- `422` from the take route: the assertion is not of the hand-off's passkey, or it could not be
+  checked. The hand-off stays, and the page says to try again with the named passkey.
+- A challenge that does not name exactly one passkey, or a secret that is not 32 bytes: the page
+  sends nothing more, seals nothing, and says to start again from the app.
 - The passkey gives no secret on the turn-on page: the page says that the passkey cannot add
   devices. It sends nothing, and the hand-off stays.
 - `403` from the start route: the password is wrong or the confirmation expired. The page shows the error.

@@ -143,6 +143,17 @@ export class NoPasskeySecret extends Error {
 }
 
 /**
+ * The server's challenge or secret for a desktop app's hand-off is malformed: the challenge does
+ * not name exactly one passkey, or the secret is not 32 bytes. Nothing is sealed to the app.
+ */
+export class HandoffInvalid extends Error {
+  constructor() {
+    super('The server sent a malformed passkey hand-off.')
+    this.name = 'HandoffInvalid'
+  }
+}
+
+/**
  * Takes a desktop app's hand-off secret for turning a passkey on (docs/wire.md 12.5.1 in
  * ircord/e2ee). The server's challenge allows only the hand-off's passkey and requires user
  * verification; the one prompt also asks for the passkey's secret, which is removed before the
@@ -153,8 +164,8 @@ export class NoPasskeySecret extends Error {
 export async function takeHandoffSecret(handoff: string) {
   const { ceremony, options } = await apiClient().e2eePasskeyHandoffChallenge(handoff)
   const publicKey = withPrf(requestOptions(options))
-  if (publicKey.allowCredentials?.length !== 1)
-    throw new Error('The server named no single passkey.')
+  // Any other list would let the prompt use a passkey other than the hand-off's.
+  if (publicKey.allowCredentials?.length !== 1) throw new HandoffInvalid()
   const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null
   if (!credential) throw new DOMException('No passkey was chosen.', 'NotAllowedError')
   const secret = passkeySecret(credential)
@@ -164,7 +175,7 @@ export async function takeHandoffSecret(handoff: string) {
     credential: credentialJSON(credential),
   })
   const handoffSecret = fromBase64(taken.secret)
-  if (handoffSecret.length !== 32) throw new Error('The server sent a malformed hand-off secret.')
+  if (handoffSecret.length !== 32) throw new HandoffInvalid()
   return { secret, handoffSecret }
 }
 

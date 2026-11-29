@@ -16,7 +16,12 @@
  */
 import { useQuery } from '@pinia/colada'
 import { passkeysQuery } from '../../queries/passkeys'
-import { askPasskeySecret, NoPasskeySecret, takeHandoffSecret } from '../../utils/passkeys'
+import {
+  askPasskeySecret,
+  HandoffInvalid,
+  NoPasskeySecret,
+  takeHandoffSecret,
+} from '../../utils/passkeys'
 import { sealForApp } from '../../utils/e2ee-handoff'
 import { handoffCallback, unlockRequest } from '../../../shared/handoff'
 import { passkeyCancelled } from '../../../shared/webauthn'
@@ -38,10 +43,36 @@ const passkeyList = useQuery({ ...passkeysQuery, enabled: () => !!turnOn && auth
 const passkey = computed(() =>
   passkeyList.data.value?.passkeys.find((p) => p.id === turnOn?.passkey),
 )
-/** The app's account is not this one: the passkey it names is not in this account's list. */
+/**
+ * The app's account is not this one: this account's list loaded and lacks the passkey it names.
+ * Decided only from a loaded list, so a slow server or a failed request never claims it.
+ */
 const otherAccount = computed(
-  () => !!turnOn && (!auth.passkeys || (passkeyList.status.value === 'success' && !passkey.value)),
+  () => !!turnOn && passkeyList.status.value === 'success' && !passkey.value,
 )
+/** The server has passkeys turned off: no hand-off can be taken here. */
+const passkeysOff = computed(
+  () =>
+    !!turnOn &&
+    supported &&
+    auth.registration.status === 'success' &&
+    auth.registration.data?.passkeys !== true,
+)
+/** Why the server policy or the passkey list could not be read; the page offers to try again. */
+const loadError = computed(() => {
+  if (!turnOn) return ''
+  const failed =
+    auth.registration.status === 'error'
+      ? auth.registration.error
+      : passkeyList.status.value === 'error'
+        ? passkeyList.error.value
+        : undefined
+  return failed ? errorText(failed, (key) => t(key)) : ''
+})
+function retryLoad() {
+  if (auth.registration.status === 'error') void auth.registration.refetch()
+  else void passkeyList.refetch()
+}
 const title = computed(() =>
   turnOn
     ? passkey.value
@@ -54,6 +85,7 @@ const title = computed(() =>
 function turnOnErrorText(e: unknown) {
   if (e instanceof NoPasskeySecret)
     return `${t('encryption.passkey.noResult')} ${t('encryption.passkey.noResultHelp')}`
+  if (e instanceof HandoffInvalid) return t('desktopUnlock.handoffInvalid')
   const status = errorStatus(e)
   if (status === 404) return t('desktopUnlock.handoffGone')
   if (status === 409) return t('desktopUnlock.challengeExpired')
@@ -167,6 +199,30 @@ function cancel() {
         >
           {{ $t('desktopUnlock.otherAccount', { username: auth.account?.username ?? '' }) }}
         </p>
+        <p
+          v-else-if="passkeysOff"
+          class="text-[13px] text-destructive leading-[1.55]"
+          role="alert"
+          data-desktop-passkeys-off
+        >
+          {{ $t('desktopUnlock.passkeysOff') }}
+        </p>
+        <template v-else-if="loadError">
+          <p
+            class="text-[13px] text-destructive leading-[1.55]"
+            role="alert"
+            data-desktop-load-failed
+          >
+            {{ loadError }}
+          </p>
+          <UiButton
+            class="w-full"
+            variant="secondary"
+            @click="retryLoad"
+          >
+            {{ $t('common.tryAgain') }}
+          </UiButton>
+        </template>
         <div class="grid gap-2 w-full">
           <UiButton
             class="w-full"

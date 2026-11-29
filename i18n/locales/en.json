@@ -763,10 +763,12 @@
     "unsupported": "This browser cannot use passkeys. Open this page in another browser.",
     "turnOnTitle": "Let a passkey add devices?",
     "turnOnBody": "You are signed in here as {username}. The IRCord desktop app asks to let this passkey add devices to your encrypted chats. Only the app can read what the passkey gives.",
-    "otherAccount": "The desktop app asks for a passkey that {username} does not have. Sign in here to the account the app uses, then start again from the app.",
+    "otherAccount": "The desktop app asks for a passkey that {username} does not have. In IRCord in this browser, log out of {username} and sign in to the account the app uses. Then start again from the app.",
+    "passkeysOff": "This server has passkeys turned off, so the desktop app cannot turn one on.",
+    "handoffInvalid": "The server sent a request that IRCord cannot use. Start again from the desktop app.",
     "handoffGone": "This request expired, was used already, or is for another account. Start again from the desktop app.",
     "challengeExpired": "The passkey check expired. Try again.",
-    "wrongPasskey": "That is not the passkey the desktop app asks for. Try again with “{name}”."
+    "wrongPasskey": "The passkey check did not pass. Try again with “{name}”."
   },
   "shortcuts": {
     "groups": {
