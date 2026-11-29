@@ -2,8 +2,12 @@
 // place of a fingerprint or security key. It signs up a disposable account, then:
 // adds a passkey (password first), names and renames it, refuses a second one on the same
 // device, signs out and back in with the passkey, changes the password with "Use a passkey",
-// signs a desktop app in through /desktop/sign-in (and cancels once), removes the passkey, adds
-// it again and deletes the account with "Use a passkey".
+// signs a desktop app in through /desktop/sign-in (and cancels once), signs it in again from a
+// browser session older than five minutes (the page then asks for the password or a passkey),
+// removes the passkey, adds it again and deletes the account with "Use a passkey".
+//
+// The older-session step waits until the browser's sign-in is five minutes old, so the whole
+// check takes about six minutes.
 //
 // Passkeys need a backend whose public URL is this page's origin (IRCORD_PUBLIC_URL), on
 // localhost or HTTPS, and a frontend that proxies to it:
@@ -149,6 +153,8 @@ try {
   await presence(true)
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await page.getByRole('button', { name: 'User settings' }).waitFor({ timeout: 15_000 })
+  // The server lets a desktop sign-in through without proof only within five minutes of this.
+  const signedInAt = Date.now()
   assert(
     (await signedInAs()).account?.username === username,
     'the passkey signed in to another account',
@@ -178,17 +184,20 @@ try {
   await page.getByText(`The IRCord desktop app asks to sign in as ${username}.`).waitFor()
   await page.screenshot({ path: resolve(shotDir, 'passkeys-desktop-sign-in.png') })
   await page.getByRole('button', { name: 'Sign in to the desktop app' }).click()
-  const result = await app.query
-  assert(typeof result.code === 'string' && result.code, 'the app got no code')
-  const desktop = await browser.newContext()
-  const exchange = await desktop.request.post(`${url}/api/v1/auth/handoff/exchange`, {
-    data: { code: result.code, verifier },
-  })
-  assert(exchange.ok(), `the app could not trade the code: ${exchange.status()}`)
-  assert((await exchange.json()).account?.username === username, 'the app got another account')
-  const appSession = await desktop.request.get(`${url}/api/v1/auth/session`)
-  assert((await appSession.json()).account?.username === username, 'the app has no session')
-  await desktop.close()
+  /** The desktop app's side: trade the code it received for a session of its own. */
+  async function signInApp(result) {
+    assert(typeof result.code === 'string' && result.code, 'the app got no code')
+    const desktop = await browser.newContext()
+    const exchange = await desktop.request.post(`${url}/api/v1/auth/handoff/exchange`, {
+      data: { code: result.code, verifier },
+    })
+    assert(exchange.ok(), `the app could not trade the code: ${exchange.status()}`)
+    assert((await exchange.json()).account?.username === username, 'the app got another account')
+    const appSession = await desktop.request.get(`${url}/api/v1/auth/session`)
+    assert((await appSession.json()).account?.username === username, 'the app has no session')
+    await desktop.close()
+  }
+  await signInApp(await app.query)
 
   step('cancel a desktop sign-in')
   const cancelled = await loopback()
@@ -197,6 +206,34 @@ try {
   assert((await cancelled.query).error === 'cancelled', 'the app was not told about the cancel')
   await page.goto(`${url}/desktop/sign-in?challenge=short&port=1`)
   await page.getByText('This sign-in link is not complete.', { exact: false }).waitFor()
+
+  step('sign a desktop app in from a browser that signed in over five minutes ago')
+  const age = signedInAt + 5 * 60_000 + 5_000 - Date.now()
+  if (age > 0) {
+    console.log(`  waiting ${Math.ceil(age / 1000)} s until the browser's sign-in is old enough`)
+    await page.waitForTimeout(age)
+  }
+  const approve = page.getByRole('button', { name: 'Sign in to the desktop app' })
+  const proof = prompt('Confirm it’s you')
+  const later = await loopback()
+  await page.goto(`${url}/desktop/sign-in?challenge=${challenge}&port=${later.port}`)
+  await approve.click()
+  await proof.getByLabel('Current password').waitFor()
+  // Cancelling the proof leaves the request open, without an error.
+  await proof.getByRole('button', { name: 'Cancel' }).click()
+  await proof.waitFor({ state: 'detached' })
+  assert(await approve.isEnabled(), 'the page stays busy after the proof was cancelled')
+  assert((await page.getByRole('alert').count()) === 0, 'cancelling the proof shows an error')
+  await approve.click()
+  await proof.getByLabel('Current password').fill(password)
+  await page.screenshot({ path: resolve(shotDir, 'passkeys-desktop-sign-in-proof.png') })
+  await proof.getByRole('button', { name: 'Sign in to the desktop app' }).click()
+  await signInApp(await later.query)
+  const withPasskey = await loopback()
+  await page.goto(`${url}/desktop/sign-in?challenge=${challenge}&port=${withPasskey.port}`)
+  await approve.click()
+  await proof.getByRole('button', { name: 'Use a passkey' }).click()
+  await signInApp(await withPasskey.query)
 
   step('remove the passkey')
   await openAccount()

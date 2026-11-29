@@ -741,7 +741,7 @@
     "cancelled": "Sign-in cancelled. You can close this tab.",
     "done": "Return to the desktop app. You can close this tab.",
     "invalid": "This sign-in link is not complete. Start again from the desktop app.",
-    "proveBody": "Confirm it’s you. The desktop app stays signed in after you close this browser.",
+    "proveBody": "The desktop app stays signed in after you close this browser.",
     "proveTitle": "Confirm it’s you",
     "signInFirst": "Sign in here to continue to the IRCord desktop app.",
     "title": "Sign in to the desktop app",

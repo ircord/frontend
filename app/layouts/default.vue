@@ -10,8 +10,12 @@ const $t = t
   <div :class="titleBar ? 'desktop-window' : 'contents'">
     <DesktopTitleBar v-if="titleBar" />
     <template v-if="auth.status === 'signed-in'">
-      <!-- A standalone page, such as the desktop app's sign-in, runs without the workspace. -->
-      <slot v-if="route.meta.standalone" />
+      <!-- A standalone page, such as the desktop app's sign-in, runs without the workspace, so it
+           brings its own prompt host: usePrompt and usePasswordProof render into PromptDialog. -->
+      <template v-if="route.meta.standalone">
+        <slot />
+        <PromptDialog />
+      </template>
       <AppWorkspace v-else><slot /></AppWorkspace>
     </template>
     <LoginScreen v-else-if="auth.status === 'signed-out'" />
