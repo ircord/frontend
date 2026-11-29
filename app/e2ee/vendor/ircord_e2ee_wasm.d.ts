@@ -62,6 +62,18 @@ export class E2eeDevice {
      */
     static createDevice(store: StateStore, account: string): E2eeDevice;
     /**
+     * `createFromPasskey` with a passkey prompt that a browser page handed
+     * to this app (`E2eeHandoffKey.open`). The wrap must be of its passkey.
+     */
+    static createFromHandoff(store: StateStore, account: string, wrap: Uint8Array | number[], unlock: E2eePasskeyUnlock, identity_key: Uint8Array | number[]): E2eeDevice;
+    /**
+     * A further device of an account, added with a passkey: opens the
+     * passkey's copy of the identity key (`wrap`) with the passkey's PRF
+     * output, and certifies itself. `identityKey` is the key the directory
+     * publishes for the account. Nothing is saved unless it succeeds.
+     */
+    static createFromPasskey(store: StateStore, account: string, wrap: Uint8Array | number[], prf: Uint8Array | number[], identity_key: Uint8Array | number[]): E2eeDevice;
+    /**
      * Starts a group. Returns `{ groupId, settings, members, welcome }`;
      * the Welcome goes to every added account.
      */
@@ -92,6 +104,11 @@ export class E2eeDevice {
     groups(): Array<any>;
     handOver(group_id: string, account: string): any;
     installCertificate(certificate: Uint8Array | number[]): void;
+    /**
+     * Installs the identity key that a code approval handed over (the
+     * handover's `identity`), after the certificate.
+     */
+    installIdentity(sealed: Uint8Array | number[]): void;
     isActive(group_id: string): boolean;
     isGroup(group_id: string): boolean;
     joinDm(welcome: Uint8Array | number[]): any;
@@ -111,6 +128,10 @@ export class E2eeDevice {
      */
     letBackIn(group_id: string, account: string, key_packages: Array<any>): any;
     members(group_id: string): any;
+    /**
+     * Opens the account record. Returns `{ counter, json }`.
+     */
+    openAccountRecord(record: Uint8Array | number[]): any;
     /**
      * Opens the device whose state `store.load()` returns.
      */
@@ -150,6 +171,20 @@ export class E2eeDevice {
      */
     removeDevices(group_id: string, devices: Array<any>): any;
     /**
+     * Seals the account record's JSON text, with the next counter. Changes
+     * nothing: open the record the server keeps once it accepted this one.
+     */
+    sealAccountRecord(json: string): Uint8Array;
+    /**
+     * Seals the identity key to the device that made a certificate
+     * request, for a code approval's handover. Needs the identity key.
+     */
+    sealIdentityFor(request: Uint8Array | number[]): Uint8Array;
+    /**
+     * Seals the identity key under a passkey's PRF output for the server.
+     */
+    sealPasskeyWrap(credential_id: Uint8Array | number[], prf: Uint8Array | number[]): Uint8Array;
+    /**
      * `{ digits, qr }` for verifying `peer`.
      */
     securityCode(peer: string): any;
@@ -160,16 +195,61 @@ export class E2eeDevice {
     setVerified(account: string, verified: boolean): void;
     /**
      * Signs this account's device list from device ids in hex. Needs the
-     * identity key.
+     * identity key. Changes nothing on this device: after the server
+     * accepts the list, check the list it keeps (`checkDeviceList`); when
+     * the server refuses it, read and check the server's list and sign
+     * again on top of it. A device the newest list no longer names was
+     * signed out and signs no list (`docs/wire.md` 3.3).
      */
     signDeviceList(device_ids: Array<any>): Uint8Array;
     startDm(peer: string, key_packages: Array<any>): any;
+    /**
+     * `unlockWithPasskey` with a passkey prompt that a browser page handed
+     * to this app.
+     */
+    unlockWithHandoff(wrap: Uint8Array | number[], unlock: E2eePasskeyUnlock, identity_key: Uint8Array | number[]): void;
+    /**
+     * Takes the identity key from a passkey's copy, on a device waiting for
+     * a code (it then certifies itself) or one approved without the key.
+     */
+    unlockWithPasskey(wrap: Uint8Array | number[], prf: Uint8Array | number[], identity_key: Uint8Array | number[]): void;
     readonly account: string;
     readonly certificate: Uint8Array | undefined;
     readonly deviceId: string;
     readonly deviceKey: Uint8Array;
     readonly holdsIdentity: boolean;
     readonly identityKey: Uint8Array | undefined;
+}
+
+/**
+ * A desktop app's one-time key for a passkey hand-off. Kept in memory for
+ * one sign-in or unlock; never saved.
+ */
+export class E2eeHandoffKey {
+    free(): void;
+    [Symbol.dispose](): void;
+    constructor();
+    /**
+     * Opens what the page sealed. Frees the key: an app opens one
+     * hand-off per key pair. The passkey's output stays inside the result,
+     * which only `E2eeDevice.createFromHandoff` and `unlockWithHandoff`
+     * take: a hand-off may open a wrap, never seal one.
+     */
+    open(sealed: Uint8Array | number[]): E2eePasskeyUnlock;
+    readonly publicKey: Uint8Array;
+}
+
+/**
+ * A passkey prompt's result that a page handed to this app.
+ */
+export class E2eePasskeyUnlock {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The passkey's credential ID, to pick its wrap.
+     */
+    readonly credentialId: Uint8Array;
 }
 
 /**
@@ -183,9 +263,27 @@ export function envelopeClass(tag_value: string): string;
 export function newMessageId(): string;
 
 /**
+ * Reads a passkey wrap without opening it: `{ account, identityKey,
+ * credentialId }`.
+ */
+export function parsePasskeyWrap(wrap: Uint8Array | number[]): any;
+
+/**
+ * The PRF extension's `first` input for the passkey unlock, as text; the
+ * page passes its UTF-8 bytes.
+ */
+export function passkeyPrfInput(): string;
+
+/**
  * The fixed `PRIVMSG` body sent with every envelope.
  */
 export function placeholderBody(): string;
+
+/**
+ * Seals a passkey's credential ID and PRF output to a desktop app's
+ * one-time public key (`docs/wire.md` 12.5).
+ */
+export function sealHandoff(public_key: Uint8Array | number[], credential_id: Uint8Array | number[], prf: Uint8Array | number[]): Uint8Array;
 
 /**
  * The message tag's name, `+ircord/e2ee`.
@@ -197,6 +295,8 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_e2eedevice_free: (a: number, b: number) => void;
+    readonly __wbg_e2eehandoffkey_free: (a: number, b: number) => void;
+    readonly __wbg_e2eepasskeyunlock_free: (a: number, b: number) => void;
     readonly e2eedevice_acceptIdentityChange: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_account: (a: number) => [number, number];
     readonly e2eedevice_addDevices: (a: number, b: number, c: number, d: any) => [number, number, number];
@@ -210,6 +310,8 @@ export interface InitOutput {
     readonly e2eedevice_conversations: (a: number) => [number, number, number];
     readonly e2eedevice_createAccount: (a: any, b: number, c: number) => [number, number, number];
     readonly e2eedevice_createDevice: (a: any, b: number, c: number) => [number, number, number];
+    readonly e2eedevice_createFromHandoff: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly e2eedevice_createFromPasskey: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly e2eedevice_createGroup: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly e2eedevice_deviceId: (a: number) => [number, number];
     readonly e2eedevice_deviceKey: (a: number) => [number, number];
@@ -226,6 +328,7 @@ export interface InitOutput {
     readonly e2eedevice_holdsIdentity: (a: number) => number;
     readonly e2eedevice_identityKey: (a: number) => [number, number];
     readonly e2eedevice_installCertificate: (a: number, b: number, c: number) => [number, number];
+    readonly e2eedevice_installIdentity: (a: number, b: number, c: number) => [number, number];
     readonly e2eedevice_isActive: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_isGroup: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_joinDm: (a: number, b: number, c: number) => [number, number, number];
@@ -235,6 +338,7 @@ export interface InitOutput {
     readonly e2eedevice_letBackIn: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly e2eedevice_members: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_open: (a: any) => [number, number, number];
+    readonly e2eedevice_openAccountRecord: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_pin: (a: number, b: number, c: number) => any;
     readonly e2eedevice_pinIdentity: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly e2eedevice_processCommit: (a: number, b: number, c: number) => [number, number, number];
@@ -243,6 +347,9 @@ export interface InitOutput {
     readonly e2eedevice_rejoinRequest: (a: number, b: number, c: number) => [number, number, number, number];
     readonly e2eedevice_removeAccounts: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly e2eedevice_removeDevices: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_sealAccountRecord: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly e2eedevice_sealIdentityFor: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly e2eedevice_sealPasskeyWrap: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly e2eedevice_securityCode: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_selfUpdate: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_setAdmin: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -251,9 +358,18 @@ export interface InitOutput {
     readonly e2eedevice_setVerified: (a: number, b: number, c: number, d: number) => [number, number];
     readonly e2eedevice_signDeviceList: (a: number, b: any) => [number, number, number, number];
     readonly e2eedevice_startDm: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly e2eedevice_unlockWithHandoff: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly e2eedevice_unlockWithPasskey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly e2eehandoffkey_new: () => [number, number, number];
+    readonly e2eehandoffkey_open: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eehandoffkey_publicKey: (a: number) => [number, number];
+    readonly e2eepasskeyunlock_credentialId: (a: number) => [number, number];
     readonly envelopeClass: (a: number, b: number) => [number, number, number, number];
     readonly newMessageId: () => [number, number, number, number];
+    readonly parsePasskeyWrap: (a: number, b: number) => [number, number, number];
+    readonly passkeyPrfInput: () => [number, number];
     readonly placeholderBody: () => [number, number];
+    readonly sealHandoff: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly tagName: () => [number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

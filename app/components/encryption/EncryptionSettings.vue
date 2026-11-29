@@ -1,12 +1,21 @@
 <script setup lang="ts" vapor>
 /**
  * Settings → Encryption: this device's encryption state, approving devices in both directions,
- * the account's devices, and starting fresh. Shown only when the server offers encryption.
+ * adding this device with a passkey and letting passkeys add devices, the account's devices, and
+ * starting fresh. Shown only when the server offers encryption.
  */
+import { useQuery, useQueryCache } from '@pinia/colada'
+import { passkeysQuery } from '../../queries/passkeys'
+import { passkeyCancelled } from '../../../shared/webauthn'
+import { PASSKEY_UNLOCK_CANCELLED } from '../../utils/platform'
+import type { components } from '../../../shared/generated/api'
+
 const { t } = useI18n()
 const { day } = useTimeFormat()
 const e2ee = useE2eeStore()
 const prompt = usePrompt()
+const platform = usePlatform()
+const queryCache = useQueryCache()
 
 const stateText = computed(() => {
   switch (e2ee.phase) {
@@ -19,7 +28,9 @@ const stateText = computed(() => {
     case 'waiting':
       return t('encryption.settings.state.waiting')
     case 'needs-approval':
-      return t('encryption.settings.state.needsApproval')
+      return e2ee.wraps?.passkeys.length
+        ? t('encryption.settings.state.needsApprovalPasskey')
+        : t('encryption.settings.state.needsApproval')
     case 'reset-elsewhere':
       return t('encryption.settings.state.resetElsewhere')
     case 'elsewhere':
@@ -105,9 +116,79 @@ function scanned(text: string) {
   void approve(text)
 }
 
+// ---- This device adds itself with a passkey -------------------------------------------------------
+
+/** Passkeys can add devices on this server: it lists their relying-party ID. */
+const passkeysOn = computed(() => !!e2ee.wraps?.rpId)
+// After a fresh start elsewhere the passkeys hold the new identity, which this device's old keys
+// refuse: only a device without keys, or one waiting for a code, can use them.
+const canUsePasskey = computed(
+  () =>
+    e2ee.phase === 'needs-approval' &&
+    !!e2ee.wraps?.passkeys.length &&
+    (passkeysSupported() || !!e2ee.desktopUnlock),
+)
+const passkeyBusy = ref(false)
+const passkeyProblem = ref('')
+async function usePasskey(signIn = false) {
+  passkeyBusy.value = true
+  passkeyProblem.value = ''
+  try {
+    cancelRequest()
+    if (passkeysSupported()) await e2ee.addWithPasskey(signIn)
+    else await e2ee.addWithDesktopPasskey()
+  } catch (error) {
+    if (passkeyCancelled(error) || unlockCancelled(error)) return
+    passkeyProblem.value = e2ee.passkeyFailure(error)
+  } finally {
+    passkeyBusy.value = false
+  }
+}
+/** The desktop shell's rejection when the person cancels in the browser or the app. */
+const unlockCancelled = (error: unknown) => error === PASSKEY_UNLOCK_CANCELLED
+
+// ---- Passkeys that add devices ------------------------------------------------------------------
+
+type Passkey = components['schemas']['Passkey']
+const passkeyList = useQuery({ ...passkeysQuery, enabled: () => e2ee.ready && passkeysOn.value })
+const passkeys = computed(() => passkeyList.data.value?.passkeys ?? [])
+const { canTurnOn, turnOn, turnOff } = usePasskeyEncryption()
+const switching = ref(false)
+const switchNotice = ref('')
+const switchProblem = ref('')
+const showOffer = computed(
+  () => e2ee.passkeyOffer && passkeys.value.length > 0 && !passkeys.value.some((p) => p.encryption),
+)
+async function setPasskey(passkey: Passkey, on: boolean) {
+  switching.value = true
+  switchNotice.value = ''
+  switchProblem.value = ''
+  try {
+    switchNotice.value = on ? await turnOn(passkey) : await turnOff(passkey)
+  } catch (error) {
+    switchProblem.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    switching.value = false
+    void queryCache.invalidateQueries({ key: passkeysQuery.key }).catch(() => {})
+  }
+}
+const unavailableText = computed(() =>
+  platform.kind === 'web'
+    ? t('encryption.passkey.unsupported')
+    : t('encryption.passkey.unsupportedDesktop'),
+)
+
 // ---- Devices and starting fresh -----------------------------------------------------------------
 
 const devices = computed(() => e2ee.directory?.devices ?? [])
+/** How a device was added, as the account record says, for the Devices list. */
+function addedWithText(deviceId: string) {
+  const entry = e2ee.addedWith(deviceId)
+  if (!entry) return ''
+  if (entry.added === 'passkey')
+    return t('encryption.passkey.addedWith.passkey', { name: entry.passkey ?? '' })
+  return t(`encryption.passkey.addedWith.${entry.added}`)
+}
 async function remove(device: { deviceId: string; label?: string }) {
   const name = device.label || device.deviceId.slice(0, 8)
   if (
@@ -122,10 +203,13 @@ async function remove(device: { deviceId: string; label?: string }) {
   await e2ee.removeDevice(device.deviceId).catch(() => {})
 }
 async function startFresh() {
+  const instead = !e2ee.ready && canUsePasskey.value
   if (
     !(await prompt.confirm({
       title: t('encryption.settings.startFreshTitle'),
-      body: t('encryption.settings.startFreshBody'),
+      body: instead
+        ? `${t('encryption.settings.startFreshBody')} ${t('encryption.passkey.startFreshInstead')}`
+        : t('encryption.settings.startFreshBody'),
       confirm: t('encryption.settings.startFreshConfirm'),
       danger: true,
     }))
@@ -224,26 +308,68 @@ async function startFresh() {
             </UiButton>
           </div>
         </div>
-        <div
-          v-else
-          class="flex flex-wrap gap-2"
-        >
-          <UiButton
-            data-encryption-ask-approval
-            @click="askApproval"
+        <template v-else>
+          <p
+            v-if="e2ee.signInSecret"
+            class="m-0 text-[13px] text-muted-foreground"
           >
-            <AppIcon
-              name="qr"
-              :size="15"
-            />{{ t('encryption.banner.approveAction') }}
-          </UiButton>
-        </div>
+            {{ t('encryption.passkey.addBrowserHelp') }}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <UiButton
+              v-if="e2ee.signInSecret"
+              data-encryption-add-browser
+              :disabled="passkeyBusy"
+              @click="usePasskey(true)"
+            >
+              <AppIcon
+                name="lock"
+                :size="15"
+              />{{ t('encryption.passkey.addBrowser') }}
+            </UiButton>
+            <UiButton
+              v-if="canUsePasskey"
+              data-encryption-use-passkey
+              :variant="e2ee.signInSecret ? 'secondary' : 'default'"
+              :disabled="passkeyBusy"
+              @click="usePasskey()"
+            >
+              <AppIcon
+                name="lock"
+                :size="15"
+              />{{ t('encryption.passkey.use') }}
+            </UiButton>
+            <UiButton
+              data-encryption-ask-approval
+              :variant="canUsePasskey ? 'secondary' : 'default'"
+              :disabled="passkeyBusy"
+              @click="askApproval"
+            >
+              <AppIcon
+                name="qr"
+                :size="15"
+              />{{
+                canUsePasskey
+                  ? t('encryption.passkey.useDevice')
+                  : t('encryption.banner.approveAction')
+              }}
+            </UiButton>
+          </div>
+          <p
+            v-if="passkeyBusy"
+            class="m-0 text-[13px] text-muted-foreground"
+            role="status"
+          >
+            {{ t('encryption.passkey.adding') }}
+          </p>
+        </template>
         <p
-          v-if="requestProblem"
+          v-if="requestProblem || passkeyProblem"
           class="m-0 text-[13px] text-destructive"
           role="alert"
+          data-encryption-passkey-problem
         >
-          {{ requestProblem }}
+          {{ requestProblem || passkeyProblem }}
         </p>
       </template>
       <p
@@ -253,6 +379,115 @@ async function startFresh() {
       >
         {{ t('encryption.approval.approved') }}
       </p>
+      <template v-if="e2ee.addedWithPasskey && e2ee.ready">
+        <p
+          class="m-0 text-[13px] text-success"
+          role="status"
+          data-encryption-added-passkey
+        >
+          {{ t('encryption.passkey.added') }}
+        </p>
+        <p class="m-0 text-[13px] text-muted-foreground">
+          {{ t('encryption.passkey.reviewDevices') }}
+        </p>
+      </template>
+      <UiAlert
+        v-if="e2ee.passkeysVanished"
+        as="p"
+        variant="destructive"
+        presentation="inline"
+        role="alert"
+      >
+        {{ t('encryption.passkey.vanished') }}
+      </UiAlert>
+    </SettingGroup>
+
+    <SettingGroup
+      v-if="e2ee.ready && passkeysOn"
+      :title="t('encryption.passkey.heading')"
+      data-setting="encryption-passkeys"
+    >
+      <div
+        class="flex gap-2.5 rounded-md border border-border bg-card px-3 py-2.5 text-[13px]"
+        data-encryption-passkey-trade
+      >
+        <AppIcon
+          name="shieldAlert"
+          :size="16"
+          class="mt-0.5 shrink-0 text-warning"
+        />
+        <div class="grid gap-1.5">
+          <p class="m-0">{{ t('encryption.passkey.trade') }}</p>
+          <p class="m-0 text-muted-foreground">{{ t('encryption.passkey.help') }}</p>
+        </div>
+      </div>
+      <div
+        v-if="showOffer && canTurnOn"
+        class="grid gap-2 rounded-md border border-border px-3 py-2.5 text-[13px]"
+        data-encryption-passkey-offer
+      >
+        <strong>{{ t('encryption.passkey.offerTitle') }}</strong>
+        <p class="m-0 text-muted-foreground">{{ t('encryption.passkey.offerBody') }}</p>
+        <div>
+          <UiButton
+            size="sm"
+            variant="secondary"
+            @click="e2ee.offerPasskey(false)"
+          >
+            {{ t('encryption.passkey.notNow') }}
+          </UiButton>
+        </div>
+      </div>
+      <FieldHint v-if="!e2ee.info.holdsIdentity">{{ t('encryption.passkey.needsKey') }}</FieldHint>
+      <FieldHint v-else-if="!canTurnOn">{{ unavailableText }}</FieldHint>
+      <FieldHint v-if="!passkeys.length && !passkeyList.isPending.value">
+        {{ t('encryption.passkey.noPasskeys') }}
+      </FieldHint>
+      <ul
+        v-if="passkeys.length"
+        class="m-0 grid list-none gap-3 p-0"
+        data-encryption-passkeys
+      >
+        <li
+          v-for="passkey in passkeys"
+          :key="passkey.id"
+        >
+          <SettingRow
+            :label="passkey.name"
+            :description="passkey.encryption ? t('passkeys.encryption') : undefined"
+          >
+            <AppSwitch
+              :model-value="passkey.encryption"
+              :disabled="switching || (!passkey.encryption && !canTurnOn)"
+              :aria-label="t('encryption.passkey.switchLabel', { name: passkey.name })"
+              @update:model-value="setPasskey(passkey, $event)"
+            />
+          </SettingRow>
+        </li>
+      </ul>
+      <FieldHint
+        v-if="e2ee.recordTooLarge"
+        role="status"
+      >
+        {{ t('encryption.passkey.tooLarge') }}
+      </FieldHint>
+      <p
+        v-if="switchNotice"
+        class="m-0 text-[13px] text-muted-foreground"
+        role="status"
+      >
+        {{ switchNotice }}
+      </p>
+      <UiAlert
+        v-if="switchProblem"
+        as="p"
+        variant="destructive"
+        presentation="inline"
+        role="alert"
+        data-encryption-passkey-problem
+      >
+        {{ switchProblem }}
+      </UiAlert>
     </SettingGroup>
 
     <SettingGroup
@@ -360,6 +595,9 @@ async function startFresh() {
                 >{{ t('encryption.settings.current') }} ·
               </template>
               {{ t('encryption.settings.added', { date: day(device.createdAt) }) }}
+              <template v-if="addedWithText(device.deviceId)">
+                · {{ addedWithText(device.deviceId) }}
+              </template>
             </small>
           </span>
           <UiButton

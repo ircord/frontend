@@ -6,6 +6,8 @@ import {
   groupIdFromServer,
   groupIdToServer,
   groupOfChannel,
+  LET_IN_OFFER,
+  LET_IN_WAIT,
   type Attachment,
   type ConversationRecord,
   type E2eeStatus,
@@ -40,15 +42,40 @@ import {
   openHandover,
   parseApprovalQr,
   sealApprovalRequest,
+  sameBytes,
   sealHandover,
   tagToEncrypted,
   toBase64,
+  toBase64Url,
   toHex,
   type EncryptedField,
 } from '../../shared/e2ee/codec'
 import { presentMessage, type ConversationEffects, buildEffects } from '../../shared/e2ee/present'
+import {
+  devicesToLetIn,
+  dueToLetIn,
+  encodedCounter,
+  letInDone,
+  type LetInState,
+  mergeRecord,
+  nextDeviceList,
+  deviceListInputs,
+  noteFor,
+  pendingApprovals,
+  parseRecord,
+  RECORD_MAX_BYTES,
+  recordDevices,
+  sameRecord,
+  type AccountRecordJson,
+  type AddedWith,
+  type MarkChange,
+  type RecordDevice,
+} from '../../shared/e2ee/passkey'
+import type { PasskeySecret } from '../../shared/webauthn'
 import { E2eeClient, E2eeError, e2eeSupported } from '../utils/e2ee-client'
 import { ApiError } from '../../shared/api/client'
+import { askPasskeySecret, NoPasskeySecret } from '../utils/passkeys'
+import { heldSecret, takeSecret } from '../utils/passkey-secret'
 
 /** The phase of this device's encryption setup. */
 export type E2eePhase =
@@ -70,6 +97,14 @@ export type E2eePhase =
 export type { StartBlocker }
 
 type Directory = Awaited<ReturnType<ReturnType<typeof apiClient>['e2eeOwnDirectory']>>
+type WrapList = Awaited<ReturnType<ReturnType<typeof apiClient>['e2eePasskeyWraps']>>
+/** A device of this account that another device added, until the person dismisses the notice. */
+export interface DeviceNotice {
+  deviceId: string
+  label: string
+  /** When the device was added, in milliseconds. */
+  at: number
+}
 type Chat = Awaited<ReturnType<ReturnType<typeof apiClient>['e2eeChats']>>['items'][number]
 type ChatChange = { groupId?: string; account?: string; reason: string }
 type Change = { epoch: number; commit: Uint8Array; welcome?: Uint8Array; groupInfo?: Uint8Array }
@@ -140,9 +175,6 @@ function requestDevice(request: Uint8Array) {
   return toHex(request.subarray(2 + accountLength, 2 + accountLength + 16))
 }
 
-const sameBytes = (a: Uint8Array, b: Uint8Array) =>
-  a.length === b.length && a.every((value, i) => value === b[i])
-
 const status404 = (error: unknown) => error instanceof ApiError && error.status === 404
 const status409 = (error: unknown) => error instanceof ApiError && error.status === 409
 
@@ -189,6 +221,16 @@ export const useE2eeStore = defineStore('e2ee', () => {
   const leftGroup = reactive<Record<string, string[]>>({})
   /** The "New encrypted group" dialog is open. */
   const groupDialog = ref(false)
+  /** The account's passkeys that can add devices, and their relying-party ID (ircord/issues#236). */
+  const wraps = shallowRef<WrapList>()
+  /** The account record as this device last opened it: how each device was added. */
+  const accountRecord = shallowRef<AccountRecordJson>()
+  /** Devices of this account that this device did not add, until the person dismisses them. */
+  const deviceNotices = ref<DeviceNotice[]>([])
+  /** This device was just added with a passkey: Settings says what happens next. */
+  const addedWithPasskey = ref(false)
+  /** The server's operator removed every passkey that could add devices: shown once. */
+  const passkeysVanished = ref(false)
   let client: E2eeClient | undefined
   let syncTimer: ReturnType<typeof setInterval> | undefined
   let booted = false
@@ -304,7 +346,10 @@ export const useE2eeStore = defineStore('e2ee', () => {
             info.value = await call<E2eeStatus>('dropDevice')
             return true
           }
+          noteAddedWith('first')
           await registerDevice()
+          // Settings offers, once, to let a passkey add devices (ircord/issues#236).
+          offerPasskey(true)
           return false
         })
         if (elsewhere) {
@@ -315,10 +360,12 @@ export const useE2eeStore = defineStore('e2ee', () => {
         return settle()
       }
       phase.value = 'needs-approval'
+      void refreshWraps()
       return
     }
     if (!status.certified) {
       phase.value = 'needs-approval'
+      void refreshWraps()
       return
     }
     // The first device's identity publish failed: publish it again.
@@ -348,9 +395,11 @@ export const useE2eeStore = defineStore('e2ee', () => {
       retries.value++
     }
     phase.value = 'ready'
+    noteNewDevices(own)
     await refreshGroups()
     await refreshGroupViews()
     await refreshPins()
+    void refreshWraps().then(() => readRecord().catch(() => {}))
     void sync()
   }
 
@@ -373,27 +422,107 @@ export const useE2eeStore = defineStore('e2ee', () => {
   }
 
   /**
-   * On the device that holds the identity key: signs the account's current devices and publishes
+   * On a device that holds the identity key: signs the account's current devices and publishes
    * the list, so other people refuse a signed-out device that a server shows them again. The
-   * counter only goes up; an unchanged list is not published again.
+   * counter only goes up; an unchanged list is not published again. Several devices hold the key,
+   * so they converge (wire.md 3.3): signing records nothing, the device records a list only by
+   * checking the one the server kept, and when the server refuses its list it reads the newest
+   * one and signs again on top. A device that a list named and the newest one no longer names was
+   * signed out, and signs nothing.
+   *
+   * The list follows the newest checked list, not the server's directory (nextDeviceList): a
+   * server that lists a signed-out device again must not get it signed back in, because members
+   * let every listed device into their conversations (wire.md 7.4.5).
    */
   async function publishDeviceList() {
     if (!acrossServers.value || !info.value.holdsIdentity || !info.value.certified) return
-    const own = await apiClient().e2eeOwnDirectory()
-    const ids = own.devices.map((d) => d.deviceId).sort()
-    if (own.deviceList) {
-      const current = await call<{ devices: string[] }>(
-        'checkDeviceList',
-        fromBase64(own.deviceList.list),
-      ).catch(() => undefined)
-      if (current && [...current.devices].sort().join() === ids.join()) return
+    const self = info.value.deviceId!
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const own = await apiClient().e2eeOwnDirectory()
+      const directoryIds = own.devices.map((d) => d.deviceId)
+      // A list that does not check (an older one than this device saw, say) counts as none.
+      const current = own.deviceList
+        ? await call<{ devices: string[] }>(
+            'checkDeviceList',
+            fromBase64(own.deviceList.list),
+          ).catch(() => undefined)
+        : undefined
+      if (current) noteChecked(current.devices)
+      const ids = nextDeviceList(
+        deviceListInputs({
+          checked: current?.devices,
+          directory: directoryIds,
+          self,
+          local: {
+            sawList: sawList(),
+            wasListed: wasListed(),
+            wasRegistered: wasRegistered(),
+            approved: approvedPending(),
+          },
+        }),
+      )
+      if (!ids) return
+      if (current && [...current.devices].map(fold).sort().join() === ids.join()) return
+      const list = await call<Uint8Array>('signDeviceList', ids)
+      try {
+        await apiClient().e2eePutDeviceList(toBase64(list), encodedCounter(list))
+      } catch (error) {
+        // Another device of the account signed the same counter first: start again on top of it.
+        if (status409(error)) continue
+        throw error
+      }
+      const kept = (await apiClient().e2eeOwnDirectory()).deviceList
+      if (kept)
+        await call<{ devices: string[] }>('checkDeviceList', fromBase64(kept.list))
+          .then((checked) => noteChecked(checked.devices))
+          .catch(() => {})
+      return
     }
-    const list = await call<Uint8Array>('signDeviceList', ids)
-    const signed = await call<{ counter: number }>('checkDeviceList', list)
-    await apiClient().e2eePutDeviceList(
-      toBase64(list),
-      Math.max(signed.counter, (own.deviceList?.counter ?? 0) + 1),
+  }
+  const fold = (id: string) => id.toLowerCase()
+  /** Whether a device list this device checked named it, so a newer one without it signed it out. */
+  const listedKey = () => `ircord.${auth.account?.id}.e2ee-listed`
+  const wasListed = () =>
+    readLocal(listedKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
+  /** Whether this device checked a list of its account, so a missing one is being withheld. */
+  const seenKey = () => `ircord.${auth.account?.id}.e2ee-seen-list`
+  const sawList = () =>
+    readLocal(seenKey(), (v) => (typeof v === 'string' ? v : '')) === info.value.deviceId
+  /**
+   * Devices this device approved with a code that no checked list names yet, for a day at most,
+   * kept for this device only (a fresh start makes another).
+   */
+  const approvedKey = () => `ircord.${auth.account?.id}.e2ee-approved`
+  type Approval = { deviceId: string; at: number }
+  const approvals = (named?: ReadonlySet<string>) =>
+    pendingApprovals(
+      noteFor<Approval[]>(
+        readLocal(approvedKey(), (v) => v),
+        info.value.deviceId,
+        [],
+      ),
+      Date.now(),
+      named,
     )
+  const saveApprovals = (value: Approval[]) =>
+    writeLocal(approvedKey(), { device: info.value.deviceId, value })
+  const approvedPending = () => approvals().map((a) => a.deviceId)
+  function noteChecked(devices: string[]) {
+    const self = info.value.deviceId!
+    writeLocal(seenKey(), self)
+    const named = new Set(devices.map(fold))
+    if (named.has(fold(self))) writeLocal(listedKey(), self)
+    saveApprovals(approvals(named))
+  }
+  function noteApproved(deviceId: string) {
+    saveApprovals([
+      ...approvals().filter((a) => a.deviceId !== deviceId),
+      { deviceId, at: Date.now() },
+    ])
+  }
+  /** A removed device is no longer vouched for. */
+  function forgetApproval(deviceId: string) {
+    saveApprovals(approvals().filter((a) => fold(a.deviceId) !== fold(deviceId)))
   }
   /** Whether this device's directory entry was published once (so a missing one was removed). */
   const registeredKey = () => `ircord.${auth.account?.id}.e2ee-registered`
@@ -465,6 +594,9 @@ export const useE2eeStore = defineStore('e2ee', () => {
     for (const dm of dms) await (chats[dm.groupId] ? catchUpChat(dm.groupId) : catchUp(dm.groupId))
     for (const id of Object.keys(groups)) if (chats[id]) await catchUpChat(id)
     await reconcileChats()
+    await letInListedDevices(dms)
+    // Another device may have let a passkey add devices: the record then follows changes here.
+    if (info.value.holdsIdentity) await refreshWraps()
     await removeSignedOutDevices([...dms, ...Object.keys(groups).map((groupId) => ({ groupId }))])
     await tendGroups()
     await topUp()
@@ -946,6 +1078,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
     if (change.account) {
       listChecked.delete(change.account.toLowerCase())
       checkedPeers.delete(change.account)
+      listsRead.delete(change.account.toLowerCase())
     }
     clearTimeout(changeTimer)
     changeTimer = setTimeout(() => {
@@ -1066,6 +1199,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
   async function removeSignedOutDevices(groups: { groupId: string }[]) {
     const own = await apiClient().e2eeOwnDirectory()
     directory.value = own
+    noteNewDevices(own)
     const listed = new Set(own.devices.map((d) => d.deviceId))
     for (const group of groups) {
       const members = await call<{ account: string; deviceId: string }[]>('members', group.groupId)
@@ -1109,6 +1243,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
     conversations[record.conversationId] = record
     await call('putConversation', toRaw(record))
     client?.announce('conversations')
+    scheduleRecord()
   }
 
   /**
@@ -1571,6 +1706,15 @@ export const useE2eeStore = defineStore('e2ee', () => {
       await saveConversation({ ...toRaw(record), groupId: server.groupId })
       return server.groupId
     }
+    // A device a passkey added waits for a member to let it in, rather than replacing the group.
+    if (record.letIn && Date.now() - record.letIn < LET_IN_WAIT)
+      throw new Error(
+        t(
+          canStartOver(conversationId)
+            ? 'encryption.passkey.waitingComposerLong'
+            : 'encryption.passkey.waitingComposer',
+        ),
+      )
     // The group was forgotten after the other person started fresh: start a new one.
     const c = chat.data?.conversations.find((x) => x.id === conversationId)
     if (!c) throw new Error(t('encryption.composer.notReady'))
@@ -2309,6 +2453,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
         await call('deleteNotice', notice.id)
         notices.value = notices.value.filter((n) => n.id !== notice.id)
         pins[notice.account] = { verified: false }
+        await noteMark(notice.account)
         client?.announce('notices')
       }
       const claim = await apiClient().e2eeClaim(person)
@@ -2366,6 +2511,7 @@ export const useE2eeStore = defineStore('e2ee', () => {
   async function setVerified(peer: string, verified: boolean) {
     await call('setVerified', peer, verified)
     pins[peer] = { verified }
+    await noteMark(peer)
     client?.announce('device')
   }
 
@@ -2377,6 +2523,8 @@ export const useE2eeStore = defineStore('e2ee', () => {
     })
     notices.value = notices.value.filter((n) => n.id !== notice.id)
     pins[notice.account] = { verified: false }
+    // A new identity is not verified: the record's mark for the old one goes.
+    await noteMark(notice.account)
     checkedPeers.delete(notice.account)
     client?.announce('notices')
     // The replacement group's Welcome waited for this: join it, then read what it carried.
@@ -2430,6 +2578,14 @@ export const useE2eeStore = defineStore('e2ee', () => {
             .e2eeDeleteApproval(item.id)
             .catch(() => {})
           info.value = await call<E2eeStatus>('installCertificate', fromBase64(answer.certificate))
+          // From version 3 every approved device holds the identity key (wire.md 3.2.1). One
+          // that does not open, or is not the key that signed the certificate, is refused.
+          const identity = (answer as { identity?: unknown }).identity
+          if (typeof identity === 'string')
+            info.value = await call<E2eeStatus>('installIdentity', fromBase64(identity)).catch(
+              () => info.value,
+            )
+          noteAddedWith('code')
           try {
             await registerDevice()
             await applyHandover(answer)
@@ -2448,12 +2604,19 @@ export const useE2eeStore = defineStore('e2ee', () => {
     return { qr: approvalQr(code), code: formatApprovalCode(code), cancel: stop }
   }
 
+  /**
+   * Takes what a code approval's handover or the account record carries: the verified identities
+   * and the encrypted conversations. With `letIn`, from the record after a passkey added this
+   * device: each conversation waits for a member to let this device in.
+   */
   async function applyHandover(value: unknown) {
     const handover = value as {
       verified?: { account: string; identityKey: string }[]
       conversations?: ConversationRecord[]
+      letIn?: boolean
     }
-    for (const v of handover.verified ?? []) {
+    for (const v of Array.isArray(handover.verified) ? handover.verified : []) {
+      if (typeof v?.account !== 'string' || typeof v.identityKey !== 'string') continue
       try {
         await call('pinIdentity', v.account, fromBase64(v.identityKey))
         await call('setVerified', v.account, true)
@@ -2461,9 +2624,18 @@ export const useE2eeStore = defineStore('e2ee', () => {
         // A pin that does not match stays as this device found it.
       }
     }
-    for (const record of handover.conversations ?? [])
-      if (typeof record?.conversationId === 'string' && /^[0-9a-f]{32}$/.test(record.groupId))
-        await saveConversation({ ...record })
+    const list = Array.isArray(handover.conversations) ? handover.conversations : []
+    for (const record of list)
+      if (
+        typeof record?.conversationId === 'string' &&
+        /^[0-9a-f]{32}$/.test(record.groupId) &&
+        typeof record.peer === 'string' &&
+        typeof record.on === 'boolean'
+      )
+        await saveConversation({
+          ...record,
+          ...(handover.letIn && record.on && { letIn: Date.now() }),
+        })
   }
 
   /** On an approved device: how many devices wait in the account's approval mailbox. */
@@ -2501,11 +2673,23 @@ export const useE2eeStore = defineStore('e2ee', () => {
       )
       if (pin?.verified) verified.push({ account: peer, identityKey: toBase64(pin.identityKey) })
     }
+    // The identity key goes too, sealed to the new device's own key (wire.md 3.2.1): any device
+    // can then approve another, sign the device list and let a passkey add devices.
+    const identity = info.value.holdsIdentity
+      ? await call<Uint8Array>('sealIdentityFor', found.request)
+      : undefined
     const sealed = await sealHandover(code, {
       certificate: toBase64(certificate),
+      ...(identity && { identity: toBase64(identity) }),
       verified,
-      conversations: Object.values(conversations).map((c) => toRaw(c)),
+      conversations: Object.values(conversations).map((c) => {
+        const { letIn: _letIn, ...rest } = toRaw(c)
+        return rest
+      }),
     })
+    knowDevice(deviceId)
+    // This device vouches for it: the next device list it signs names it.
+    noteApproved(deviceId)
     await apiClient().e2eeRelay({
       fromDevice: info.value.deviceId!,
       toDevice: deviceId,
@@ -2526,6 +2710,9 @@ export const useE2eeStore = defineStore('e2ee', () => {
     // takes it for a signed-out one.
     await publishDeviceList().catch(() => {})
     await addOwnDevice(request.deviceId)
+    await flow(() =>
+      writeRecord([{ deviceId: request.deviceId, added: 'code', at: Date.now() }]),
+    ).catch(() => {})
   }
 
   /**
@@ -2557,8 +2744,570 @@ export const useE2eeStore = defineStore('e2ee', () => {
     })
   }
 
+  // ---- Adding devices with a passkey (ircord/issues#236, wire.md section 12) ------------------
+
+  /** How this device was added, for its entry in the account record. */
+  const addedKey = () => `ircord.${auth.account?.id}.e2ee-added`
+  function noteAddedWith(added: AddedWith, passkey?: string) {
+    writeLocal(addedKey(), { deviceId: info.value.deviceId, added, passkey, at: Date.now() })
+  }
+  function ownEntry(): RecordDevice | undefined {
+    const value = readLocal(addedKey(), (v) =>
+      v && typeof v === 'object' ? v : null,
+    ) as Partial<RecordDevice> | null
+    const self = info.value.deviceId
+    if (!value || !self || value.deviceId !== self || !value.added || !value.at) return
+    return {
+      deviceId: self,
+      added: value.added,
+      at: value.at,
+      ...(value.passkey && { passkey: value.passkey }),
+    }
+  }
+
+  /** Settings offers, once, to let a passkey add devices: after setup, and after starting fresh. */
+  const offerKey = () => `ircord.${auth.account?.id}.e2ee-offer-passkey`
+  const passkeyOffer = ref(false)
+  function offerPasskey(on: boolean) {
+    writeLocal(offerKey(), on)
+    passkeyOffer.value = on
+  }
+
+  /** Reads which passkeys can add devices. Undefined while the server does not answer. */
+  async function refreshWraps() {
+    if (!enabled.value) return undefined
+    const list = await apiClient()
+      .e2eePasskeyWraps()
+      .catch((error): WrapList | undefined => (status404(error) ? { passkeys: [] } : undefined))
+    if (!list) return wraps.value
+    wraps.value = list
+    passkeyOffer.value = !!readLocal(offerKey(), (v) => v === true)
+    // The operator's password reset removes every passkey, and so every wrap: say so once.
+    const hadKey = `ircord.${auth.account?.id}.e2ee-had-wraps`
+    if (list.passkeys.length) writeLocal(hadKey, true)
+    else if (readLocal(hadKey, (v) => v === true)) {
+      writeLocal(hadKey, false)
+      const passkeys = await apiClient()
+        .passkeys()
+        .catch(() => undefined)
+      if (passkeys && !passkeys.passkeys.length) passkeysVanished.value = true
+    }
+    return list
+  }
+  /** The wraps are about to go on purpose (this device removed them): no vanished notice. */
+  const expectWrapsGone = () => writeLocal(`ircord.${auth.account?.id}.e2ee-had-wraps`, false)
+
+  const wrappedCredentials = () =>
+    (wraps.value?.passkeys ?? []).map((p) => fromBase64(p.credentialId))
+  /** The wrapped passkey whose secret this is. */
+  const wrapOf = (secret: { credentialId: Uint8Array }) =>
+    wraps.value?.passkeys.find((p) => sameBytes(fromBase64(p.credentialId), secret.credentialId))
+
+  /**
+   * Opens the account record the server keeps. Returns {} when there is none yet, and undefined
+   * when it cannot be read or opened, so that nothing is written over it.
+   */
+  async function readRecord(): Promise<AccountRecordJson | undefined> {
+    if (!info.value.holdsIdentity) return undefined
+    let stored: Awaited<ReturnType<ReturnType<typeof apiClient>['e2eeRecord']>>
+    try {
+      stored = await apiClient().e2eeRecord()
+    } catch (error) {
+      if (!status404(error)) return undefined
+      accountRecord.value ??= {}
+      return {}
+    }
+    try {
+      const opened = await call<{ json: string }>('openAccountRecord', fromBase64(stored.record))
+      accountRecord.value = parseRecord(opened.json)
+      return accountRecord.value
+    } catch {
+      // An older record than one this device opened, or another identity's: not written over.
+      return undefined
+    }
+  }
+
+  /**
+   * The verification marks this device changed since it last wrote the record, kept in this
+   * browser so that a reload does not lose them. Only these override the record's marks, so a
+   * device that never verified someone does not remove another device's mark.
+   */
+  const marksKey = () => `ircord.${auth.account?.id}.e2ee-mark-changes`
+  const markChanges = () =>
+    noteFor<MarkChange[]>(
+      readLocal(marksKey(), (v) => v),
+      info.value.deviceId,
+      [],
+    ).filter((m) => typeof m?.account === 'string' && typeof m.at === 'number')
+  const saveMarks = (value: MarkChange[]) =>
+    writeLocal(marksKey(), { device: info.value.deviceId, value })
+  async function noteMark(account: string) {
+    const pin = await call<{ identityKey: Uint8Array; verified: boolean } | undefined>(
+      'pin',
+      account,
+    ).catch(() => undefined)
+    if (!pin) return
+    const change = {
+      account,
+      identityKey: toBase64(pin.identityKey),
+      verified: pin.verified,
+      at: Date.now(),
+    }
+    saveMarks([...markChanges().filter((m) => !sameAccount(m.account, account)), change])
+    scheduleRecord()
+  }
+  /** All of this device's marks, for a record that does not exist yet. */
+  async function allMarks(): Promise<MarkChange[]> {
+    const peers = new Set<string>([
+      ...Object.values(conversations).flatMap((c) => (c.peer ? [c.peer] : [])),
+      ...Object.keys(pins),
+    ])
+    const out: MarkChange[] = []
+    for (const peer of peers) {
+      const pin = await call<{ identityKey: Uint8Array; verified: boolean } | undefined>(
+        'pin',
+        peer,
+      ).catch(() => undefined)
+      if (pin?.verified)
+        out.push({ account: peer, identityKey: toBase64(pin.identityKey), verified: true, at: 0 })
+    }
+    return out
+  }
+
+  /** The record no longer fits the core's limit even after pruning: Settings says so. */
+  const recordTooLarge = ref(false)
+
+  /**
+   * Writes the account record (wire.md 12.4) when a passkey can add devices: what a code approval
+   * hands over, for a device that has no approver. Merges this device's changes into the server's
+   * record (mergeRecord) and writes it with the next counter; when another device wrote first, it
+   * reads, merges and writes again. Runs inside `flow`.
+   */
+  async function writeRecord(devices: RecordDevice[] = [], force = false) {
+    if (!ready.value || !info.value.holdsIdentity) return
+    if (!force && !wraps.value?.passkeys.length) return
+    const generation = directory.value?.identity?.generation
+    if (!generation) return
+    const self = ownEntry()
+    const changes = markChanges()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const server = await readRecord()
+      if (!server) return
+      const fresh = !Object.keys(server).length
+      const extra = [...devices]
+      if (self && !recordDevices(server).some((d) => d.deviceId === self.deviceId)) extra.push(self)
+      const merged = mergeRecord(server, {
+        marks: fresh ? [...(await allMarks()), ...changes] : changes,
+        conversations: Object.values(conversations).map((c) => toRaw(c)),
+        devices: extra,
+        current: directory.value?.devices.map((d) => d.deviceId),
+        now: Date.now(),
+      })
+      if (!fresh && sameRecord(merged, server)) {
+        clearMarks(changes)
+        return
+      }
+      const json = JSON.stringify(merged)
+      recordTooLarge.value = new TextEncoder().encode(json).length > RECORD_MAX_BYTES
+      if (recordTooLarge.value) {
+        console.warn('The account record is too large to write.')
+        return
+      }
+      const sealed = await call<Uint8Array>('sealAccountRecord', json)
+      try {
+        const stored = await apiClient().e2eePutRecord({
+          generation,
+          counter: encodedCounter(sealed),
+          record: toBase64(sealed),
+        })
+        // The counter is remembered only from a record opened as the server's.
+        const opened = await call<{ json: string }>('openAccountRecord', fromBase64(stored.record))
+        accountRecord.value = parseRecord(opened.json)
+        clearMarks(changes)
+        return
+      } catch (error) {
+        if (!status409(error)) throw error
+      }
+    }
+  }
+  /** Forgets the mark changes a write carried; newer ones made meanwhile stay. */
+  function clearMarks(written: MarkChange[]) {
+    saveMarks(
+      markChanges().filter(
+        (m) => !written.some((w) => sameAccount(w.account, m.account) && w.at === m.at),
+      ),
+    )
+  }
+  /** Writes the record a little later: marks and encrypted conversations changed. */
+  let recordTimer: ReturnType<typeof setTimeout> | undefined
+  function scheduleRecord() {
+    if (!wraps.value?.passkeys.length || !info.value.holdsIdentity) return
+    clearTimeout(recordTimer)
+    recordTimer = setTimeout(() => {
+      recordTimer = undefined
+      void flow(() => writeRecord()).catch(() => {})
+    }, 3000)
+  }
+
+  /** How a device of this account was added, as the account record says. */
+  function addedWith(deviceId: string) {
+    return recordDevices(accountRecord.value ?? {}).find((d) => d.deviceId === deviceId)
+  }
+
+  /**
+   * Notices a device of this account that this device did not add (wire.md 12.4): it shows a
+   * notice until dismissed and raises a system notification. The first time this device looks,
+   * it only learns the devices there are.
+   */
+  const knownKey = () => `ircord.${auth.account?.id}.e2ee-known-devices`
+  const noticesKey = () => `ircord.${auth.account?.id}.e2ee-device-notices`
+  const readKnown = () =>
+    readLocal(knownKey(), (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null))
+  /**
+   * A device this device added itself, so it raises no notice. Before this device's first look
+   * there is no list yet; that look learns every device there is.
+   */
+  function knowDevice(deviceId: string) {
+    const known = readKnown()
+    if (known && !known.includes(deviceId)) writeLocal(knownKey(), [...known, deviceId])
+  }
+  function noteNewDevices(own: Directory) {
+    deviceNotices.value = readLocal(noticesKey(), (v) =>
+      Array.isArray(v) ? (v as DeviceNotice[]) : [],
+    )
+    const known = readKnown()
+    const ids = own.devices.map((d) => d.deviceId)
+    if (!known) {
+      writeLocal(knownKey(), ids)
+      return
+    }
+    const fresh = own.devices.filter(
+      (d) => !known.includes(d.deviceId) && d.deviceId !== info.value.deviceId,
+    )
+    writeLocal(knownKey(), [...new Set([...known, ...ids])])
+    if (!fresh.length) return
+    const added = fresh.map((d) => ({
+      deviceId: d.deviceId,
+      label: d.label || d.deviceId.slice(0, 8),
+      at: Date.parse(d.createdAt) || Date.now(),
+    }))
+    deviceNotices.value = [
+      ...deviceNotices.value.filter((n) => !added.some((a) => a.deviceId === n.deviceId)),
+      ...added,
+    ]
+    writeLocal(noticesKey(), deviceNotices.value)
+    void readRecord()
+      .catch(() => {})
+      .then(() => {
+        for (const notice of added) void alertDevice(notice)
+      })
+  }
+  /** The words of a device notice, with the passkey's name when the record names one. */
+  function deviceNoticeText(notice: DeviceNotice) {
+    const entry = addedWith(notice.deviceId)
+    const when = new Date(notice.at).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    })
+    const values = { device: notice.label, when, passkey: entry?.passkey ?? '' }
+    if (entry?.added === 'passkey' && entry.passkey) return t('encryption.added.passkey', values)
+    if (entry?.added === 'code') return t('encryption.added.code', values)
+    return t('encryption.added.unknown', values)
+  }
+  async function alertDevice(notice: DeviceNotice) {
+    const platform = usePlatform()
+    if ((await platform.notifications.getPermission()) !== 'granted') return
+    await platform.notifications
+      .show({
+        title: t('encryption.added.title'),
+        body: deviceNoticeText(notice),
+        icon: '/icons/icon-192.png',
+        silent: false,
+      })
+      .catch(() => {})
+  }
+  function dismissDeviceNotice(deviceId: string) {
+    deviceNotices.value = deviceNotices.value.filter((n) => n.deviceId !== deviceId)
+    writeLocal(noticesKey(), deviceNotices.value)
+  }
+
+  /**
+   * Lets a passkey add devices (wire.md 12.2): seals the identity key under the passkey's secret
+   * and stores it for that passkey, then writes the account record. Needs the identity key.
+   *
+   * The server stores the wrap under `passkeyId` without reading it, so this checks afterwards
+   * that the server names the secret's credential for that passkey; on a mismatch the wrap is
+   * removed again, since that passkey's prompt could never open it and removing the passkey
+   * that made it would not remove it.
+   */
+  async function enablePasskey(passkeyId: string, secret: PasskeySecret) {
+    if (!ready.value || !info.value.holdsIdentity) throw new Error(t('encryption.passkey.needsKey'))
+    const generation = (await apiClient().e2eeOwnDirectory()).identity?.generation
+    if (!generation) throw new Error(t('encryption.passkey.needsKey'))
+    const wrap = await call<Uint8Array>('sealPasskeyWrap', secret.credentialId, secret.prf)
+    await apiClient().e2eePutPasskeyWrap(passkeyId, { generation, wrap: toBase64(wrap) })
+    // A failed read proves nothing either way: the wrap stays, and the person tries again.
+    const list = await apiClient()
+      .e2eePasskeyWraps()
+      .catch(() => undefined)
+    if (!list) {
+      void refreshWraps()
+      throw new Error(t('encryption.passkey.checkFailed'))
+    }
+    wraps.value = list
+    const stored = list.passkeys.find((p) => p.passkeyId === passkeyId)
+    if (!stored || !sameBytes(fromBase64(stored.credentialId), secret.credentialId)) {
+      await apiClient()
+        .e2eeDeletePasskeyWrap(passkeyId)
+        .catch(() => {})
+      await refreshWraps()
+      throw new Error(t('encryption.passkey.whichPasskey'))
+    }
+    offerPasskey(false)
+    await flow(() => writeRecord([], true)).catch(() => {})
+  }
+
+  /** Stops a passkey adding devices. Devices it added keep their keys. */
+  async function disablePasskey(passkeyId: string) {
+    if ((wraps.value?.passkeys ?? []).every((p) => p.passkeyId === passkeyId)) expectWrapsGone()
+    await apiClient()
+      .e2eeDeletePasskeyWrap(passkeyId)
+      .catch((error) => {
+        if (!status404(error)) throw error
+      })
+    await refreshWraps()
+  }
+
+  /** The person is removing a passkey: its wrap goes with it, which is no cause for a notice. */
+  function forgetPasskey(passkeyId: string) {
+    if ((wraps.value?.passkeys ?? []).every((p) => p.passkeyId === passkeyId)) expectWrapsGone()
+  }
+
+  /** A passkey sign-in on this browser kept a secret that can add it: no second prompt then. */
+  const signInSecret = computed(
+    () =>
+      phase.value === 'needs-approval' &&
+      !!wraps.value?.passkeys.length &&
+      !!heldSecret(auth.account?.id, wrappedCredentials()),
+  )
+
+  /** Why adding with a passkey failed, in words; a closed prompt has none. */
+  function passkeyFailure(error: unknown) {
+    if (error instanceof NoPasskeySecret) return t('encryption.passkey.noResultHere')
+    if (error instanceof E2eeError && error.code === 'passkey')
+      return t('encryption.passkey.wrongAccount')
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  /**
+   * Adds this browser to encrypted chats with a passkey (wire.md 12.3): asks one of the passkeys
+   * that can add devices for its secret, with a challenge of this page's own, unless a passkey
+   * sign-in just now kept one; opens that passkey's wrap and certifies this device itself.
+   */
+  async function addWithPasskey(useSignIn = false) {
+    const list = await refreshWraps()
+    if (!list?.passkeys.length) throw new Error(t('encryption.passkey.noneOn'))
+    const ids = list.passkeys.map((p) => fromBase64(p.credentialId))
+    const secret =
+      (useSignIn && takeSecret(auth.account?.id, ids)) ||
+      (await askPasskeySecret({ rpId: list.rpId, credentialIds: ids }))
+    const entry = wrapOf(secret)
+    if (!entry) throw new Error(t('encryption.passkey.wrongAccount'))
+    const { wrap } = await apiClient().e2eePasskeyWrap(entry.passkeyId)
+    await unlockFrom(fromBase64(wrap), entry.name, (w, key) =>
+      info.value.device
+        ? call<E2eeStatus>('unlockWithPasskey', w, secret.prf, key)
+        : call<E2eeStatus>('createFromPasskey', account.value, w, secret.prf, key),
+    )
+  }
+
+  /**
+   * The desktop shell reaches passkeys only through the system browser (docs/desktop-sign-in.md):
+   * the page there seals the passkey's secret to a one-time key that this app's worker holds, and
+   * the worker opens the wrap with it. The secret never leaves the core.
+   */
+  const desktopUnlock = computed(() => usePlatform().passkeyUnlock)
+  async function addWithDesktopPasskey() {
+    const bridge = desktopUnlock.value
+    if (!bridge) throw new Error(t('encryption.passkey.unsupported'))
+    const list = await refreshWraps()
+    if (!list?.passkeys.length) throw new Error(t('encryption.passkey.noneOn'))
+    const publicKey = await call<Uint8Array>('handoffKey')
+    let sealed: string
+    try {
+      sealed = await bridge.start(toBase64Url(publicKey), list.rpId)
+    } catch (error) {
+      await call('dropHandoff').catch(() => {})
+      throw error
+    }
+    const credentialId = await call<Uint8Array>('openHandoff', fromBase64(sealed))
+    const entry = wrapOf({ credentialId })
+    if (!entry) {
+      await call('dropHandoff').catch(() => {})
+      throw new Error(t('encryption.passkey.wrongAccount'))
+    }
+    const { wrap } = await apiClient().e2eePasskeyWrap(entry.passkeyId)
+    await unlockFrom(fromBase64(wrap), entry.name, (w, key) =>
+      info.value.device
+        ? call<E2eeStatus>('unlockWithHandoff', w, key)
+        : call<E2eeStatus>('createFromHandoff', account.value, w, key),
+    )
+  }
+
+  /**
+   * Opens a wrap with `open` and finishes as an approved device does: publishes this device and a
+   * device list that adds it, takes the verified identities and encrypted conversations from the
+   * account record, and notes in the record that a passkey added it. The account's other devices,
+   * or the people it chats with, let it into each conversation (wire.md 7.4.5).
+   */
+  async function unlockFrom(
+    wrap: Uint8Array,
+    passkeyName: string,
+    open: (wrap: Uint8Array, identityKey: Uint8Array) => Promise<E2eeStatus>,
+  ) {
+    await flow(async () => {
+      const own = await apiClient().e2eeOwnDirectory()
+      if (!own.identity) throw new Error(t('encryption.passkey.wrongAccount'))
+      info.value = await open(wrap, fromBase64(own.identity.identityKey))
+      noteAddedWith('passkey', passkeyName)
+      await registerDevice()
+      const record = await readRecord()
+      if (record) {
+        const { conversations: list, ...rest } = record
+        await applyHandover({ ...rest, conversations: list, letIn: true })
+      }
+    })
+    addedWithPasskey.value = true
+    client?.announce('device')
+    client?.announce('conversations')
+    await settle()
+    await flow(() => writeRecord()).catch(() => {})
+  }
+
+  /**
+   * The rule for letting a device into conversations (wire.md 7.4.5): when an account's newest
+   * signed device list names a device that a conversation lacks, the account's own devices add it
+   * at once; the other person in a direct chat, or an admin in a group, after a minute. Only a
+   * device the checked list names is added, and the core checks its key package under the pinned
+   * identity key. Runs inside `flow`.
+   */
+  const letIn: LetInState = { since: new Map(), failed: new Map() }
+  const listsRead = new Map<string, { at: number; devices?: string[] }>()
+  /**
+   * The devices an account's newest signed list names, checked. The account's own list is read
+   * once per sync pass; another account's directory may come over IRC from its server, so it is
+   * read every few minutes, or at once when the server says the account changed.
+   */
+  async function listedDevices(person: string) {
+    const key = person.toLowerCase()
+    const own = sameAccount(person, account.value)
+    const cached = listsRead.get(key)
+    if (cached && Date.now() - cached.at < (own ? 30_000 : 3 * 60_000)) return cached.devices
+    const dir = own
+      ? await apiClient()
+          .e2eeOwnDirectory()
+          .catch(() => undefined)
+      : await apiClient()
+          .e2eeAccount(person)
+          .catch(() => undefined)
+    let devices: string[] | undefined
+    if (dir?.deviceList)
+      devices = (
+        await call<{ devices: string[] }>('checkDeviceList', fromBase64(dir.deviceList.list)).catch(
+          () => undefined,
+        )
+      )?.devices
+    if (own && devices) noteChecked(devices)
+    listsRead.set(key, { at: Date.now(), devices })
+    return devices
+  }
+  async function letInListedDevices(dms: { groupId: string; peer: string }[]) {
+    if (!acrossServers.value) return
+    const self = info.value.deviceId!
+    // A fresh read of this account's own list for this pass, shared by every conversation.
+    listsRead.delete(account.value.toLowerCase())
+    const targets: { groupId: string; accounts: string[] }[] = []
+    for (const dm of dms) targets.push({ groupId: dm.groupId, accounts: [account.value, dm.peer] })
+    for (const [groupId, view] of Object.entries(groups)) {
+      const others = isGroupAdmin(view, account.value)
+        ? view.members.map((m) => m.account).filter((a) => !sameAccount(a, account.value))
+        : []
+      targets.push({ groupId, accounts: [account.value, ...others] })
+    }
+    for (const { groupId, accounts } of targets) {
+      const c = chats[groupId]
+      if ((c && c.state !== 'joined') || fellOut[groupId]) continue
+      const members = await call<DeviceRef[]>('members', groupId).catch(() => undefined)
+      if (!members) continue
+      for (const person of accounts) {
+        if (!person) continue
+        const listed = await listedDevices(person)
+        if (!listed) continue
+        const own = sameAccount(person, account.value)
+        const due = dueToLetIn(
+          devicesToLetIn(members, person, listed, self),
+          own,
+          letIn,
+          groupId,
+          Date.now(),
+        )
+        if (!due.length) continue
+        const claim = await apiClient()
+          .e2eeClaim(person)
+          .catch(() => undefined)
+        const items = (claim?.items ?? []).filter((i) =>
+          due.some((d) => d.deviceId === i.deviceId.toLowerCase()),
+        )
+        let ok = false
+        if (items.length) {
+          const make = () =>
+            call<Change>(
+              'addDevices',
+              groupId,
+              items.map((i) => fromBase64(i.keyPackage)),
+            )
+          ok = await commitChange(
+            groupId,
+            make,
+            items.map((i) => ({ account: person, deviceId: i.deviceId })),
+          ).catch(() => false)
+        }
+        // A failed add, or a device with no key package to claim, waits before the next try.
+        letInDone(letIn, groupId, due, ok, Date.now())
+      }
+    }
+  }
+
+  /** Whether this device waits for a member to let it into a conversation (wire.md 7.4.5). */
+  function waitingToLetIn(conversationId: string) {
+    const record = conversations[conversationId]
+    if (!ready.value || !record?.on || !record.letIn) return false
+    if (Date.now() - record.letIn >= LET_IN_WAIT) return false
+    return record.kind === 'group' ? !groups[record.groupId] : !groupPeers[record.groupId]
+  }
+
+  /** Whether a direct chat waited long enough that the person may start a new one instead. */
+  function canStartOver(conversationId: string) {
+    const record = conversations[conversationId]
+    return (
+      waitingToLetIn(conversationId) &&
+      record?.kind !== 'group' &&
+      Date.now() - (record?.letIn ?? 0) >= LET_IN_OFFER
+    )
+  }
+  /** Stops waiting to be let into a direct chat and starts a new encrypted chat in its place. */
+  async function startOver(conversationId: string) {
+    const record = conversations[conversationId]
+    const c = chat.data?.conversations.find((x) => x.id === conversationId)
+    if (!record || !c) return
+    const { letIn: _letIn, ...rest } = toRaw(record)
+    await saveConversation(rest)
+    await start(c)
+  }
+
   /** Removes another device of this account from encryption. */
   async function removeDevice(deviceId: string) {
+    forgetApproval(deviceId)
     await apiClient().e2eeDeleteDevice(deviceId)
     await flow(async () => {
       await removeSignedOutDevices(await call<{ groupId: string }[]>('coreConversations'))
@@ -2575,8 +3324,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
       for (const id of Object.keys(conversations)) delete conversations[id]
       info.value = await call<E2eeStatus>('dropDevice')
       info.value = await call<E2eeStatus>('createAccount', account.value)
+      // The backend drops the old identity's passkey wraps and record with it.
+      expectWrapsGone()
       await apiClient().e2eePublishIdentity(toBase64(info.value.identityKey!), true)
+      noteAddedWith('first')
+      accountRecord.value = undefined
       await registerDevice()
+      offerPasskey(true)
     })
     serverChecked.clear()
     client?.announce('all')
@@ -2587,6 +3341,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
   /** Signing out: removes this device from the directory and deletes its keys and history. */
   async function signOut() {
     if (!client || !auth.account) return
+    // A record write still waiting would go with this device's keys: a device that a passkey
+    // adds later would miss the chats and marks it carried.
+    if (recordTimer) {
+      clearTimeout(recordTimer)
+      recordTimer = undefined
+      await flow(() => writeRecord()).catch(() => {})
+    }
     if (info.value.deviceId && info.value.certified)
       await apiClient()
         .e2eeDeleteDevice(info.value.deviceId)
@@ -2690,6 +3451,30 @@ export const useE2eeStore = defineStore('e2ee', () => {
     waitingApprovals,
     approve,
     removeDevice,
+    wraps,
+    accountRecord,
+    deviceNotices,
+    addedWithPasskey,
+    passkeysVanished,
+    passkeyOffer,
+    offerPasskey,
+    refreshWraps,
+    readRecord,
+    enablePasskey,
+    disablePasskey,
+    forgetPasskey,
+    addWithPasskey,
+    addWithDesktopPasskey,
+    desktopUnlock,
+    signInSecret,
+    passkeyFailure,
+    addedWith: computed(() => addedWith),
+    deviceNoticeText: computed(() => deviceNoticeText),
+    dismissDeviceNotice,
+    waitingToLetIn: computed(() => waitingToLetIn),
+    canStartOver: computed(() => canStartOver),
+    startOver,
+    recordTooLarge,
     startFresh,
     signOut,
     sync,

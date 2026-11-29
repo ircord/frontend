@@ -3,7 +3,8 @@ import { useQuery } from '@pinia/colada'
 import { messagesQuery } from '../../queries/chat'
 /**
  * What needs attention in the open encrypted conversation: the other person started fresh, a
- * message arrived unencrypted, or this device cannot read the chat yet.
+ * message arrived unencrypted, or this device cannot read the chat yet. In every conversation, it
+ * also shows a device another device added to this account, until the person dismisses it.
  */
 const { t } = useI18n()
 const chat = useChatStore()
@@ -47,6 +48,23 @@ const plaintext = computed(
     ),
 )
 const needsDevice = computed(() => !!record.value?.on && !e2ee.ready)
+/** A passkey added this device, and nobody let it into this chat yet. */
+const waiting = computed(() => !!chat.activeId && e2ee.waitingToLetIn(chat.activeId))
+/** Ticks once a minute, so the offer to start over appears without another change. */
+const minute = useNow({ interval: 60_000 })
+const canStartOver = computed(
+  () => (minute.value, !!chat.activeId && e2ee.canStartOver(chat.activeId)),
+)
+async function startOver() {
+  busy.value = true
+  try {
+    await e2ee.startOver(chat.activeId)
+  } catch (error) {
+    chat.notify(error instanceof Error ? error.message : String(error), { error: true })
+  } finally {
+    busy.value = false
+  }
+}
 const busy = ref(false)
 async function accept(verify: boolean) {
   if (!notice.value) return
@@ -61,10 +79,96 @@ async function accept(verify: boolean) {
 </script>
 <template>
   <div
-    v-if="notice || plaintext || needsDevice || freshNotice || fellOut || removed"
+    v-if="
+      notice ||
+      plaintext ||
+      needsDevice ||
+      freshNotice ||
+      fellOut ||
+      (removed && !waiting) ||
+      waiting ||
+      e2ee.deviceNotices.length ||
+      e2ee.passkeysVanished
+    "
     class="encryption-banner grid gap-2 border-b border-border px-4 py-2.5 text-[13px]"
     data-encryption-banner
   >
+    <div
+      v-for="added in e2ee.deviceNotices"
+      :key="added.deviceId"
+      class="flex gap-2.5"
+      role="alert"
+      data-encryption-device-added
+    >
+      <AppIcon
+        name="shieldAlert"
+        :size="16"
+        class="mt-0.5 shrink-0 text-warning"
+      />
+      <div class="grid gap-1.5">
+        <p class="m-0 text-body">{{ e2ee.deviceNoticeText(added) }}</p>
+        <div class="flex flex-wrap gap-2">
+          <UiButton
+            size="sm"
+            @click="actions.settings('encryption')"
+          >
+            {{ t('encryption.added.review') }}
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="secondary"
+            @click="e2ee.dismissDeviceNotice(added.deviceId)"
+          >
+            {{ t('encryption.added.dismiss') }}
+          </UiButton>
+        </div>
+      </div>
+    </div>
+    <div
+      v-if="e2ee.passkeysVanished"
+      class="flex gap-2.5"
+      role="alert"
+      data-encryption-passkeys-vanished
+    >
+      <AppIcon
+        name="shieldAlert"
+        :size="16"
+        class="mt-0.5 shrink-0 text-warning"
+      />
+      <div class="grid gap-1.5">
+        <p class="m-0 text-body">{{ t('encryption.passkey.vanished') }}</p>
+        <div class="flex flex-wrap gap-2">
+          <UiButton
+            size="sm"
+            variant="secondary"
+            @click="e2ee.passkeysVanished = false"
+          >
+            {{ t('encryption.added.dismiss') }}
+          </UiButton>
+        </div>
+      </div>
+    </div>
+    <p
+      v-if="waiting"
+      class="m-0 flex flex-wrap items-center gap-2 text-warning"
+      role="status"
+      data-encryption-waiting
+    >
+      <AppIcon
+        name="lock"
+        :size="15"
+      />{{ canStartOver ? t('encryption.passkey.waitingLong') : t('encryption.passkey.waiting') }}
+      <UiButton
+        v-if="canStartOver"
+        size="sm"
+        variant="secondary"
+        :disabled="busy"
+        data-encryption-start-over
+        @click="startOver"
+      >
+        {{ t('encryption.passkey.startOver') }}
+      </UiButton>
+    </p>
     <div
       v-if="freshNotice"
       class="flex gap-2.5"
@@ -102,7 +206,7 @@ async function accept(verify: boolean) {
       }}
     </p>
     <p
-      v-if="removed"
+      v-if="removed && !waiting"
       class="m-0 flex items-center gap-2 text-warning"
       role="status"
       data-group-removed

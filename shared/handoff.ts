@@ -1,23 +1,63 @@
 /**
  * The browser side of desktop sign-in (docs/desktop-sign-in.md): the page's query, the request
- * for a one-time code, and the address that returns the code to the desktop app.
+ * for a one-time code, and the address that returns the code to the desktop app. A desktop app
+ * that adds itself to encrypted chats with a passkey also sends its one-time public key, and gets
+ * the passkey's secret back sealed to it (docs/wire.md 12.5 in ircord/e2ee).
  */
 
-/** The hand-off page's query, checked: the app's challenge and its loopback port. */
-export function handoffRequest(query: Record<string, unknown>) {
-  const value = (key: string) => (typeof query[key] === 'string' ? (query[key] as string) : '')
-  const challenge = value('challenge')
-  const portText = value('port')
+const text = (query: Record<string, unknown>, key: string) =>
+  typeof query[key] === 'string' ? (query[key] as string) : ''
+
+/** A loopback port from the query, or NaN. */
+function portOf(query: Record<string, unknown>) {
+  const portText = text(query, 'port')
   const port = /^\d{4,5}$/.test(portText) ? Number(portText) : NaN
-  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge) || !(port >= 1024 && port <= 65535)) return null
-  return { challenge, port }
+  return port >= 1024 && port <= 65535 ? port : NaN
 }
 
-/** Where the hand-off page sends the browser: the desktop app's loopback listener. */
-export function handoffCallback(port: number, result: { code: string } | { error: 'cancelled' }) {
+/** The app's one-time X25519 public key: 32 bytes in base64url, 43 characters. */
+const unlockKey = (value: string) =>
+  /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value) ? value : ''
+
+/**
+ * The hand-off page's query, checked: the app's challenge, its loopback port and, when the app
+ * wants to add itself to encrypted chats, its one-time public key (`unlock`). A malformed
+ * `unlock` makes the whole query invalid, so the app never gets less than it asked for silently.
+ */
+export function handoffRequest(query: Record<string, unknown>) {
+  const challenge = text(query, 'challenge')
+  const port = portOf(query)
+  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge) || Number.isNaN(port)) return null
+  const unlockText = text(query, 'unlock')
+  if (unlockText && !unlockKey(unlockText)) return null
+  return { challenge, port, ...(unlockText && { unlock: unlockText }) }
+}
+
+/**
+ * The unlock page's query (/desktop/unlock), for an app that is signed in already: its loopback
+ * port, its one-time public key, and optionally the passkeys' relying-party ID (`rp`), which the
+ * app reads from the list of passkeys that can add devices.
+ */
+export function unlockRequest(query: Record<string, unknown>) {
+  const port = portOf(query)
+  const unlock = unlockKey(text(query, 'unlock'))
+  const rp = text(query, 'rp')
+  if (Number.isNaN(port) || !unlock) return null
+  if (rp && !/^[a-z0-9.-]{1,253}$/.test(rp)) return null
+  return { port, unlock, ...(rp && { rpId: rp }) }
+}
+
+type CallbackResult =
+  { code: string; unlock?: string } | { unlock: string } | { error: 'cancelled' }
+
+/** Where a hand-off page sends the browser: the desktop app's loopback listener. */
+export function handoffCallback(port: number, result: CallbackResult) {
   const url = new URL(`http://127.0.0.1:${port}/callback`)
-  if ('code' in result) url.searchParams.set('code', result.code)
-  else url.searchParams.set('error', result.error)
+  if ('error' in result) url.searchParams.set('error', result.error)
+  else {
+    if ('code' in result) url.searchParams.set('code', result.code)
+    if (result.unlock) url.searchParams.set('unlock', result.unlock)
+  }
   return url.toString()
 }
 

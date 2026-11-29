@@ -8,8 +8,11 @@ import {
   passkeyCancelled,
   passkeyDefaultName,
   passkeyName,
+  passkeySecret,
+  PRF_INPUT,
   requestOptions,
   toBase64url,
+  withPrf,
 } from './webauthn'
 
 const bytes = (...values: number[]) => new Uint8Array(values).buffer
@@ -88,7 +91,7 @@ test('a credential is encoded by hand when the browser has no toJSON', () => {
     attestationObject: 'CA',
     transports: ['internal'],
   })
-  const native = { ok: true }
+  const native = { ok: true, clientExtensionResults: { credProps: { rk: true } } }
   assert.deepEqual(
     credentialJSON({
       id: 'AQ',
@@ -99,6 +102,65 @@ test('a credential is encoded by hand when the browser has no toJSON', () => {
     }),
     native,
   )
+})
+
+test('the PRF output never goes to the server, from toJSON or encoded by hand', () => {
+  const secret = 'we04MufuXtmD8QQzUuY3vwzGJJwdLPCxSeAfb81-NGY'
+  const results = { credProps: { rk: true }, prf: { enabled: true, results: { first: secret } } }
+  const fromBrowser = credentialJSON({
+    id: 'AQ',
+    rawId: bytes(1),
+    type: 'public-key',
+    response: { clientDataJSON: bytes(3) } as AuthenticatorResponse,
+    toJSON: () => ({ id: 'AQ', response: {}, clientExtensionResults: results }),
+  })
+  assert.deepEqual(fromBrowser.clientExtensionResults, { credProps: { rk: true } })
+  const byHand = credentialJSON({
+    id: 'AQ',
+    rawId: bytes(1),
+    type: 'public-key',
+    response: { clientDataJSON: bytes(3), signature: bytes(5) } as unknown as AuthenticatorResponse,
+    getClientExtensionResults: () =>
+      ({ prf: { results: { first: new Uint8Array(32).fill(7).buffer } } }) as never,
+  })
+  assert.deepEqual(byHand.clientExtensionResults, {})
+  for (const sent of [fromBrowser, byHand]) {
+    assert.doesNotMatch(JSON.stringify(sent), /prf|we04Mu/)
+  }
+})
+
+test('the PRF input is asked for alongside other extensions', () => {
+  const options = withPrf({
+    challenge: bytes(1),
+    extensions: { credProps: true },
+  } as PublicKeyCredentialRequestOptions)
+  assert.equal(options.extensions?.credProps, true)
+  const first = (options.extensions as { prf: { eval: { first: Uint8Array } } }).prf.eval.first
+  assert.equal(new TextDecoder().decode(first), PRF_INPUT)
+  assert.equal(PRF_INPUT, 'ircord-e2ee/3 passkey unlock')
+})
+
+test('a prompt yields a passkey secret only with a 32-byte PRF output', () => {
+  const output = new Uint8Array(32).fill(9)
+  const found = passkeySecret({
+    rawId: bytes(4, 5),
+    getClientExtensionResults: () => ({ prf: { results: { first: output.buffer } } }) as never,
+  })
+  assert.deepEqual(found?.prf, output)
+  assert.deepEqual(found?.credentialId, new Uint8Array([4, 5]))
+  assert.equal(
+    passkeySecret({ rawId: bytes(1), getClientExtensionResults: () => ({ prf: {} }) as never }),
+    undefined,
+  )
+  assert.equal(
+    passkeySecret({
+      rawId: bytes(1),
+      getClientExtensionResults: () =>
+        ({ prf: { results: { first: new Uint8Array(16).buffer } } }) as never,
+    }),
+    undefined,
+  )
+  assert.equal(passkeySecret({ rawId: bytes(1) }), undefined)
 })
 
 test('only a closed or replaced prompt counts as cancelled', () => {

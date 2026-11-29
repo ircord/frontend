@@ -10,6 +10,7 @@ import { clearLinkMediaCache } from '../utils/link-media-cache'
 import { peopleLookupCache } from '../utils/people-cache'
 import { linksClassificationOverrides } from '../queries/links'
 import { passkeysSupported, signInWithPasskey, type PasswordProof } from '../utils/passkeys'
+import { forgetSecret, restoreHeldSecret } from '../utils/passkey-secret'
 
 type Schema = components['schemas']
 /** A default avatar's URL or an uploaded image, chosen while signing up. */
@@ -66,6 +67,8 @@ function forgetDevice(id?: string) {
 export const useAuthStore = defineStore('auth', () => {
   const app = useNuxtApp()
   const queryCache = useQueryCache()
+  // A passkey sign-in's secret for encrypted chats leaves session storage as this page starts.
+  if (import.meta.client) restoreHeldSecret()
   const registration = useQuery({
     key: ['auth-registration'],
     query: () => apiClient().registration(),
@@ -184,6 +187,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
   /** This device is signed out: forget its copy of the account and start fresh. */
   async function signedOut() {
+    forgetSecret()
     const cleanup = account.value ? offlineArchive.clear(account.value.id) : undefined
     forgetDevice(account.value?.id)
     clearLinkMediaQueries()

@@ -65,6 +65,7 @@ type ClientWindow = Window &
       canCheckForUpdates?: boolean
       supportsSpeechService?: boolean
       supportsBrowserSignIn?: boolean
+      supportsPasskeyUnlock?: boolean
     }
     __TAURI__?: DesktopBridge
   }
@@ -183,6 +184,9 @@ export const BROWSER_SIGN_IN_CANCELLED = 'The sign-in was cancelled.'
 export const browserSignInFailure = (error: unknown) =>
   error === BROWSER_SIGN_IN_CANCELLED ? undefined : error
 
+/** The desktop shell's rejection of passkey_unlock when the person cancelled it. */
+export const PASSKEY_UNLOCK_CANCELLED = 'The unlock was cancelled.'
+
 export function createPlatform(window: ClientWindow) {
   const desktop = window.__IRCordDesktop
   const bridge = desktop && window.__TAURI__
@@ -219,6 +223,27 @@ export function createPlatform(window: ClientWindow) {
           start: () => bridge.core.invoke<components['schemas']['LoginResult']>('browser_sign_in'),
           cancel: async () => {
             await bridge.core.invoke('cancel_browser_sign_in')
+          },
+        }
+      : undefined,
+    /**
+     * Ask a passkey for its secret through the system browser, to add this app to encrypted chats
+     * (docs/desktop-sign-in.md): the shell opens the server's /desktop/unlock page with this app's
+     * one-time public key, waits on its loopback listener and resolves with the sealed result,
+     * which only the web code's worker can open. Rejects with PASSKEY_UNLOCK_CANCELLED when the
+     * person cancels.
+     */
+    passkeyUnlock: bridge && desktop?.supportsPasskeyUnlock
+      ? {
+          start: async (unlock: string, rpId?: string) => {
+            const result = await bridge.core.invoke<{ unlock: string }>('passkey_unlock', {
+              unlock,
+              ...(rpId && { rp: rpId }),
+            })
+            return result.unlock
+          },
+          cancel: async () => {
+            await bridge.core.invoke('cancel_passkey_unlock')
           },
         }
       : undefined,

@@ -10,7 +10,12 @@
  * the new state is written to IndexedDB, so nothing the core produced (a ciphertext, a commit)
  * can leave this device before the state that matches it is durable.
  */
-import init, { E2eeDevice, envelopeClass } from '../e2ee/vendor/ircord_e2ee_wasm.js'
+import init, {
+  E2eeDevice,
+  E2eeHandoffKey,
+  type E2eePasskeyUnlock,
+  envelopeClass,
+} from '../e2ee/vendor/ircord_e2ee_wasm.js'
 import wasmUrl from '../e2ee/vendor/ircord_e2ee_wasm_bg.wasm?url'
 import {
   E2EE_DB_PREFIX,
@@ -41,6 +46,22 @@ let blob: Uint8Array | null = null
 let dirty = false
 let ready: Promise<void> | undefined
 let queue: Promise<unknown> = Promise.resolve()
+/**
+ * The desktop shell's passkey hand-off (docs/wire.md 12.5): the one-time key pair whose public
+ * half the browser page seals to, then what it opened. Kept in memory only, for one unlock.
+ */
+let handoffKey: E2eeHandoffKey | undefined
+let handoff: E2eePasskeyUnlock | undefined
+function dropHandoff() {
+  handoffKey?.free()
+  handoff?.free()
+  handoffKey = handoff = undefined
+}
+function needHandoff() {
+  if (!handoff)
+    throw Object.assign(new Error('No passkey was handed to this app'), { code: 'passkey' })
+  return handoff
+}
 
 const store = {
   load: () => blob,
@@ -175,6 +196,64 @@ const methods: Record<string, (...args: never[]) => unknown> = {
     device = adopt(E2eeDevice.createDevice(store, account))
     return status()
   },
+  /**
+   * A further device that adds itself with a passkey (docs/wire.md 12.3): opens the passkey's wrap
+   * with its PRF output and certifies itself. `identityKey` is the key the directory publishes.
+   */
+  createFromPasskey(account: string, wrap: Uint8Array, prf: Uint8Array, identityKey: Uint8Array) {
+    if (device) throw Object.assign(new Error('This device already has keys'), { code: 'state' })
+    device = adopt(E2eeDevice.createFromPasskey(store, account, wrap, prf, identityKey))
+    return status()
+  },
+  /** The same on a device that already has keys: one waiting for a code, or one without the key. */
+  unlockWithPasskey(wrap: Uint8Array, prf: Uint8Array, identityKey: Uint8Array) {
+    need().unlockWithPasskey(wrap, prf, identityKey)
+    return status()
+  },
+  /** The desktop shell: a one-time key for the browser page to seal the passkey's secret to. */
+  handoffKey() {
+    dropHandoff()
+    handoffKey = new E2eeHandoffKey()
+    return handoffKey.publicKey
+  },
+  /** Opens what the page sealed, once; returns the passkey's credential ID. */
+  openHandoff(sealed: Uint8Array) {
+    const key = handoffKey
+    handoffKey = undefined
+    if (!key) throw Object.assign(new Error('No hand-off was started'), { code: 'passkey' })
+    // open() consumes the key pair, whatever it finds.
+    handoff = key.open(sealed)
+    return handoff.credentialId
+  },
+  createFromHandoff(account: string, wrap: Uint8Array, identityKey: Uint8Array) {
+    if (device) throw Object.assign(new Error('This device already has keys'), { code: 'state' })
+    try {
+      device = adopt(E2eeDevice.createFromHandoff(store, account, wrap, needHandoff(), identityKey))
+    } finally {
+      dropHandoff()
+    }
+    return status()
+  },
+  unlockWithHandoff(wrap: Uint8Array, identityKey: Uint8Array) {
+    try {
+      need().unlockWithHandoff(wrap, needHandoff(), identityKey)
+    } finally {
+      dropHandoff()
+    }
+    return status()
+  },
+  dropHandoff,
+  /** Installs the identity key a code approval handed over, after the certificate. */
+  installIdentity(sealed: Uint8Array) {
+    need().installIdentity(sealed)
+    return status()
+  },
+  sealIdentityFor: (request: Uint8Array) => need().sealIdentityFor(request),
+  sealPasskeyWrap: (credentialId: Uint8Array, prf: Uint8Array) =>
+    need().sealPasskeyWrap(credentialId, prf),
+  sealAccountRecord: (json: string) => need().sealAccountRecord(json),
+  openAccountRecord: (record: Uint8Array) =>
+    need().openAccountRecord(record) as { counter: number; json: string },
   /** Starting fresh: forgets this device's keys and groups. Decrypted messages stay. */
   async dropDevice() {
     device?.free()

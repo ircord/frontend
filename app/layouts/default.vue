@@ -9,7 +9,13 @@ const $t = t
 <template>
   <div :class="titleBar ? 'desktop-window' : 'contents'">
     <DesktopTitleBar v-if="titleBar" />
-    <template v-if="auth.status === 'signed-in'">
+    <!-- A page that needs no session, such as the desktop app's passkey unlock, shows whether or
+         not this browser is signed in, with its own prompt host. -->
+    <template v-if="route.meta.sessionless">
+      <slot />
+      <PromptDialog />
+    </template>
+    <template v-else-if="auth.status === 'signed-in'">
       <!-- A standalone page, such as the desktop app's sign-in, runs without the workspace, so it
            brings its own prompt host: usePrompt and usePasswordProof render into PromptDialog. -->
       <template v-if="route.meta.standalone">

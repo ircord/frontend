@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { handoffCallback, handoffRequest, requestHandoffCode } from './handoff'
+import { handoffCallback, handoffRequest, requestHandoffCode, unlockRequest } from './handoff'
 
 test('the hand-off page accepts only a well-formed challenge and a loopback port', () => {
   const challenge = 'A'.repeat(42) + '_'
@@ -16,6 +16,33 @@ test('the hand-off page accepts only a well-formed challenge and a loopback port
   assert.equal(handoffRequest({ challenge: [challenge], port: '49152' }), null)
 })
 
+test('the hand-off page takes an app key for encrypted chats only when it is 32 bytes', () => {
+  const challenge = 'A'.repeat(42) + '_'
+  // 32 bytes of base64url: 43 characters, the last carrying 4 bits.
+  const unlock = `${'Bq'.repeat(21)}c`
+  assert.deepEqual(handoffRequest({ challenge, port: '49152', unlock }), {
+    challenge,
+    port: 49152,
+    unlock,
+  })
+  assert.equal(handoffRequest({ challenge, port: '49152', unlock: `${unlock}A` }), null)
+  assert.equal(handoffRequest({ challenge, port: '49152', unlock: `${unlock.slice(1)}B` }), null)
+  assert.equal(handoffRequest({ challenge, port: '49152', unlock: `${unlock.slice(1)}=` }), null)
+})
+
+test('the unlock page needs a port and an app key, and takes a relying-party ID', () => {
+  const unlock = `${'Bq'.repeat(21)}c`
+  assert.deepEqual(unlockRequest({ port: '49152', unlock }), { port: 49152, unlock })
+  assert.deepEqual(unlockRequest({ port: '49152', unlock, rp: 'chat.example.org' }), {
+    port: 49152,
+    unlock,
+    rpId: 'chat.example.org',
+  })
+  assert.equal(unlockRequest({ port: '49152' }), null)
+  assert.equal(unlockRequest({ port: '80', unlock }), null)
+  assert.equal(unlockRequest({ port: '49152', unlock, rp: 'evil.example/' }), null)
+})
+
 test('the hand-off page returns to the app on 127.0.0.1 only', () => {
   assert.equal(
     handoffCallback(49152, { code: 'a b&c' }),
@@ -24,6 +51,14 @@ test('the hand-off page returns to the app on 127.0.0.1 only', () => {
   assert.equal(
     handoffCallback(49152, { error: 'cancelled' }),
     'http://127.0.0.1:49152/callback?error=cancelled',
+  )
+  assert.equal(
+    handoffCallback(49152, { code: 'c', unlock: 'AQ-_' }),
+    'http://127.0.0.1:49152/callback?code=c&unlock=AQ-_',
+  )
+  assert.equal(
+    handoffCallback(49152, { unlock: 'AQ-_' }),
+    'http://127.0.0.1:49152/callback?unlock=AQ-_',
   )
 })
 
