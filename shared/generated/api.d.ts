@@ -1937,10 +1937,70 @@ export interface paths {
         get: operations["get-e2ee-directory"];
         /**
          * Publish your identity key, or start fresh
-         * @description The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes, approval messages, device list, passkey wraps and account record are removed, and peers see the new key. Experimental; answers 404 while the server operator has not turned encryption on.
+         * @description The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes, approval messages, device list, passkey wraps, passkey hand-offs and account record are removed, and peers see the new key. Experimental; answers 404 while the server operator has not turned encryption on.
          */
         put: operations["publish-e2ee-identity"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/e2ee/passkey-handoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a passkey hand-off
+         * @description Makes a single-use hand-off for one of your passkeys, with a random secret that can be taken for 5 minutes. A desktop app makes one before it opens a browser page to turn that passkey on: the page, signed in to the same account, takes the secret with an assertion of the passkey and seals it into its result, so the app knows that page made it. 404 means the passkey isn't yours or was removed, or passkeys are turned off; 409 means this account has 8 unexpired hand-offs; wait for them to expire. Experimental; answers 404 while the server operator has not turned encryption on.
+         */
+        post: operations["create-e2ee-passkey-handoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/e2ee/passkey-handoffs/{handoffId}/challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start taking a passkey hand-off's secret
+         * @description Returns WebAuthn request options that allow only the hand-off's passkey. Pass them to navigator.credentials.get, with the PRF extension, and send the answer to take the secret. The challenge is valid once, for five minutes, on this session and for this hand-off. 404 means the hand-off doesn't exist, expired, was taken, belongs to another account, or passkeys are turned off. Experimental; answers 404 while the server operator has not turned encryption on.
+         */
+        post: operations["e2ee-passkey-handoff-challenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/e2ee/passkey-handoffs/{handoffId}/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a passkey hand-off's secret
+         * @description Checks an assertion of the hand-off's passkey for a challenge from this hand-off's challenge route on this session, then returns the secret and removes the hand-off, so the secret is released only once. 404 means the hand-off doesn't exist, expired, was already taken, or belongs to another account, or passkeys are turned off; 409 means the challenge expired or was already used; 422 means the assertion isn't one of the hand-off's passkey or couldn't be checked. A refused assertion leaves the hand-off; ask for a new challenge. Experimental; answers 404 while the server operator has not turned encryption on.
+         */
+        post: operations["take-e2ee-passkey-handoff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4755,7 +4815,7 @@ export interface components {
             readonly $schema?: string;
             /** @description The identity public key. */
             identityKey: string;
-            /** @description Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome, approval message, device list, passkey wrap and the account record of the old identity. */
+            /** @description Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome, approval message, device list, passkey wrap, passkey hand-off and the account record of the old identity. */
             reset?: boolean;
         };
         E2EEKeyPackagesInputBody: {
@@ -4781,6 +4841,45 @@ export interface components {
             elsewhere: boolean;
             /** @description Absent until the account's first device publishes an identity key. */
             identity?: components["schemas"]["E2EEIdentity"];
+        };
+        E2EEPasskeyHandoff: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/E2EEPasskeyHandoff.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: date-time
+             * @description After this the page can no longer take the secret.
+             */
+            expiresAt: string;
+            /** @description Give this to the browser page; it is not secret. */
+            id: string;
+            /** @description The passkey the hand-off is for. */
+            passkeyId: string;
+            /** @description 32 random bytes. Keep them in the app: the page takes them from the server with an assertion of the passkey and seals them into its result, which shows the app that page made it. */
+            secret: string;
+        };
+        E2EEPasskeyHandoffInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/E2EEPasskeyHandoffInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description The passkey to turn on, as the passkey list gives it. Only an assertion of this passkey releases the secret. */
+            passkeyId: string;
+        };
+        E2EEPasskeyHandoffSecret: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/E2EEPasskeyHandoffSecret.json
+             */
+            readonly $schema?: string;
+            /** @description The 32 bytes the app received when it created the hand-off. */
+            secret: string;
         };
         E2EEPasskeyWrap: {
             /**
@@ -24348,6 +24447,404 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["E2EEIdentity"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-e2ee-passkey-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["E2EEPasskeyHandoffInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["E2EEPasskeyHandoff"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "e2ee-passkey-handoff-challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hand-off's ID, as creating it gave it. */
+                handoffId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyOptions"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "take-e2ee-passkey-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hand-off's ID, as creating it gave it. */
+                handoffId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["E2EEPasskeyHandoffSecret"];
                 };
             };
             /** @description Request failed; see the problem detail. */

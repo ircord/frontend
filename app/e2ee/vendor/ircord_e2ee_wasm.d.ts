@@ -28,6 +28,20 @@ export interface AccountAnswer {
 
 
 /**
+ * A passkey prompt's result that a page handed to this app with the
+ * hand-off secret the app expected.
+ */
+export class E2eeAuthenticatedUnlock {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The passkey's credential ID, the passkey the wrap is for.
+     */
+    readonly credentialId: Uint8Array;
+}
+
+/**
  * One device: its keys, trust store and groups.
  */
 export class E2eeDevice {
@@ -231,6 +245,13 @@ export class E2eeDevice {
      */
     sealIdentityFor(request: Uint8Array | number[]): Uint8Array;
     /**
+     * Seals the identity key under the output of a passkey prompt that a
+     * page handed to this app with the hand-off secret it expected
+     * (`E2eeHandoffKey.openWithSecret`), as the wrap of its passkey. Needs
+     * the identity key. Changes nothing.
+     */
+    sealPasskeyWrapFromHandoff(unlock: E2eeAuthenticatedUnlock): Uint8Array;
+    /**
      * Seals the identity key under a passkey's PRF output for the server.
      */
     sealPasskeyWrap(credential_id: Uint8Array | number[], prf: Uint8Array | number[]): Uint8Array;
@@ -288,10 +309,19 @@ export class E2eeHandoffKey {
     [Symbol.dispose](): void;
     constructor();
     /**
+     * Opens a hand-off that must carry `secret`, the hand-off secret the
+     * server gave this app for it, and be of `credentialId`, the passkey
+     * the person chose to turn on. Frees the key. The result may seal a
+     * wrap (`E2eeDevice.sealPasskeyWrapFromHandoff`); the passkey's output
+     * stays inside it.
+     */
+    openWithSecret(sealed: Uint8Array | number[], secret: Uint8Array | number[], credential_id: Uint8Array | number[]): E2eeAuthenticatedUnlock;
+    /**
      * Opens what the page sealed. Frees the key: an app opens one
      * hand-off per key pair. The passkey's output stays inside the result,
      * which only `E2eeDevice.createFromHandoff` and `unlockWithHandoff`
-     * take: a hand-off may open a wrap, never seal one.
+     * take: this result may open a wrap, never seal one. To turn a passkey
+     * on, use `openWithSecret`.
      */
     open(sealed: Uint8Array | number[]): E2eePasskeyUnlock;
     readonly publicKey: Uint8Array;
@@ -344,6 +374,13 @@ export function placeholderBody(): string;
 export function sealHandoff(public_key: Uint8Array | number[], credential_id: Uint8Array | number[], prf: Uint8Array | number[]): Uint8Array;
 
 /**
+ * Seals a passkey's credential ID and PRF output with the 32-byte hand-off
+ * secret this page fetched for the hand-off over the person's session, so
+ * that the app may turn the passkey on (`docs/wire.md` 12.5.1).
+ */
+export function sealHandoffWithSecret(public_key: Uint8Array | number[], credential_id: Uint8Array | number[], prf: Uint8Array | number[], secret: Uint8Array | number[]): Uint8Array;
+
+/**
  * The message tag's name, `+ircord/e2ee`.
  */
 export function tagName(): string;
@@ -352,9 +389,11 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_e2eeauthenticatedunlock_free: (a: number, b: number) => void;
     readonly __wbg_e2eedevice_free: (a: number, b: number) => void;
     readonly __wbg_e2eehandoffkey_free: (a: number, b: number) => void;
     readonly __wbg_e2eepasskeyunlock_free: (a: number, b: number) => void;
+    readonly e2eeauthenticatedunlock_credentialId: (a: number) => [number, number];
     readonly e2eedevice_acceptIdentityChange: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly e2eedevice_account: (a: number) => [number, number];
     readonly e2eedevice_addDevices: (a: number, b: number, c: number, d: any, e: number) => [number, number, number];
@@ -411,6 +450,7 @@ export interface InitOutput {
     readonly e2eedevice_sealAccountRecord: (a: number, b: number, c: number) => [number, number, number, number];
     readonly e2eedevice_sealIdentityFor: (a: number, b: number, c: number) => [number, number, number, number];
     readonly e2eedevice_sealPasskeyWrap: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly e2eedevice_sealPasskeyWrapFromHandoff: (a: number, b: number) => [number, number, number, number];
     readonly e2eedevice_securityCode: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_selfUpdate: (a: number, b: number, c: number) => [number, number, number];
     readonly e2eedevice_setAdmin: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -423,6 +463,7 @@ export interface InitOutput {
     readonly e2eedevice_unlockWithPasskey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly e2eehandoffkey_new: () => [number, number, number];
     readonly e2eehandoffkey_open: (a: number, b: number, c: number) => [number, number, number];
+    readonly e2eehandoffkey_openWithSecret: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly e2eehandoffkey_publicKey: (a: number) => [number, number];
     readonly e2eepasskeyunlock_credentialId: (a: number) => [number, number];
     readonly envelopeClass: (a: number, b: number) => [number, number, number, number];
@@ -431,6 +472,7 @@ export interface InitOutput {
     readonly passkeyPrfInput: () => [number, number];
     readonly placeholderBody: () => [number, number];
     readonly sealHandoff: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly sealHandoffWithSecret: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly tagName: () => [number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

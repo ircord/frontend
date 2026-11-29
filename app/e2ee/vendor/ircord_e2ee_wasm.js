@@ -1,6 +1,40 @@
 /* @ts-self-types="./ircord_e2ee_wasm.d.ts" */
 
 /**
+ * A passkey prompt's result that a page handed to this app with the
+ * hand-off secret the app expected.
+ */
+export class E2eeAuthenticatedUnlock {
+    static __wrap(ptr) {
+        const obj = Object.create(E2eeAuthenticatedUnlock.prototype);
+        obj.__wbg_ptr = ptr;
+        E2eeAuthenticatedUnlockFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        E2eeAuthenticatedUnlockFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_e2eeauthenticatedunlock_free(ptr, 0);
+    }
+    /**
+     * The passkey's credential ID, the passkey the wrap is for.
+     * @returns {Uint8Array}
+     */
+    get credentialId() {
+        const ret = wasm.e2eeauthenticatedunlock_credentialId(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) E2eeAuthenticatedUnlock.prototype[Symbol.dispose] = E2eeAuthenticatedUnlock.prototype.free;
+
+/**
  * One device: its keys, trust store and groups.
  */
 export class E2eeDevice {
@@ -945,6 +979,24 @@ export class E2eeDevice {
         return v2;
     }
     /**
+     * Seals the identity key under the output of a passkey prompt that a
+     * page handed to this app with the hand-off secret it expected
+     * (`E2eeHandoffKey.openWithSecret`), as the wrap of its passkey. Needs
+     * the identity key. Changes nothing.
+     * @param {E2eeAuthenticatedUnlock} unlock
+     * @returns {Uint8Array}
+     */
+    sealPasskeyWrapFromHandoff(unlock) {
+        _assertClass(unlock, E2eeAuthenticatedUnlock);
+        const ret = wasm.e2eedevice_sealPasskeyWrapFromHandoff(this.__wbg_ptr, unlock.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * Seals the identity key under a passkey's PRF output for the server.
      * @param {Uint8Array | number[]} credential_id
      * @param {Uint8Array | number[]} prf
@@ -1181,10 +1233,45 @@ export class E2eeHandoffKey {
         return this;
     }
     /**
+     * Opens a hand-off that must carry `secret`, the hand-off secret the
+     * server gave this app for it, and be of `credentialId`, the passkey
+     * the person chose to turn on. Frees the key. The result may seal a
+     * wrap (`E2eeDevice.sealPasskeyWrapFromHandoff`); the passkey's output
+     * stays inside it.
+     * @param {Uint8Array | number[]} sealed
+     * @param {Uint8Array | number[]} secret
+     * @param {Uint8Array | number[]} credential_id
+     * @returns {E2eeAuthenticatedUnlock}
+     */
+    openWithSecret(sealed, secret, credential_id) {
+        let ptr, ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr = this.__destroy_into_raw();
+            ptr0 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(secret, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(credential_id, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            if (ptr) wasm.__wbg_e2eehandoffkey_free(ptr, 1);
+            throw e;
+        }
+        const ret = wasm.e2eehandoffkey_openWithSecret(ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return E2eeAuthenticatedUnlock.__wrap(ret[0]);
+    }
+    /**
      * Opens what the page sealed. Frees the key: an app opens one
      * hand-off per key pair. The passkey's output stays inside the result,
      * which only `E2eeDevice.createFromHandoff` and `unlockWithHandoff`
-     * take: a hand-off may open a wrap, never seal one.
+     * take: this result may open a wrap, never seal one. To turn a passkey
+     * on, use `openWithSecret`.
      * @param {Uint8Array | number[]} sealed
      * @returns {E2eePasskeyUnlock}
      */
@@ -1380,6 +1467,43 @@ export function sealHandoff(public_key, credential_id, prf) {
     var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     return v4;
+}
+
+/**
+ * Seals a passkey's credential ID and PRF output with the 32-byte hand-off
+ * secret this page fetched for the hand-off over the person's session, so
+ * that the app may turn the passkey on (`docs/wire.md` 12.5.1).
+ * @param {Uint8Array | number[]} public_key
+ * @param {Uint8Array | number[]} credential_id
+ * @param {Uint8Array | number[]} prf
+ * @param {Uint8Array | number[]} secret
+ * @returns {Uint8Array}
+ */
+export function sealHandoffWithSecret(public_key, credential_id, prf, secret) {
+    let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+    try {
+        ptr0 = passArray8ToWasm0(public_key, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray8ToWasm0(credential_id, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passArray8ToWasm0(prf, wasm.__wbindgen_malloc);
+        len2 = WASM_VECTOR_LEN;
+        ptr3 = passArray8ToWasm0(secret, wasm.__wbindgen_malloc);
+        len3 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.sealHandoffWithSecret(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v5 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v5;
 }
 
 /**
@@ -1613,6 +1737,9 @@ function __wbg_get_imports() {
     };
 }
 
+const E2eeAuthenticatedUnlockFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_e2eeauthenticatedunlock_free(ptr, 1));
 const E2eeDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_e2eedevice_free(ptr, 1));
