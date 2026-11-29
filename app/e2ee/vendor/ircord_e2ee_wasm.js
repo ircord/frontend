@@ -61,14 +61,20 @@ export class E2eeDevice {
         }
     }
     /**
+     * Adds devices from the server's answers about their accounts,
+     * `[{ account, answer }]`: every device `admit` lets in that the
+     * conversation lacks. Throws `not-admitted` when there is nothing to
+     * add. Returns the commit with `added` and `admissions`.
      * @param {string} group_id
-     * @param {Array<any>} key_packages
+     * @param {Array<any>} answers
+     * @param {number} now_ms
      * @returns {any}
      */
-    addDevices(group_id, key_packages) {
+    addDevices(group_id, answers, now_ms) {
+        const val2 = +now_ms;
         const ptr0 = passStringToWasm0(group_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_addDevices(this.__wbg_ptr, ptr0, len0, key_packages);
+        const ret = wasm.e2eedevice_addDevices(this.__wbg_ptr, ptr0, len0, answers, val2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -87,6 +93,44 @@ export class E2eeDevice {
             throw takeFromExternrefTable0(ret[1]);
         }
         return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Which devices of `account` may be in this device's conversations,
+     * from the server's `answer` about it. Records a list that checks.
+     * Returns `{ account, list: { state, counter?, reason? },
+     * identityChange?, devices, ready, held: [{ device?, why }], work:
+     * [{ groupId, add, remove, role, addDue, removeDue }] }`; for each due
+     * `work` item, claim and call `addDevices`, or call `removeUnlisted`.
+     * @param {string} account
+     * @param {any} answer
+     * @param {number} now_ms
+     * @returns {any}
+     */
+    admit(account, answer, now_ms) {
+        const val2 = +now_ms;
+        const ptr0 = passStringToWasm0(account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.e2eedevice_admit(this.__wbg_ptr, ptr0, len0, answer, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Records the list an approver handed over, or the account record
+     * carried, verified under this account's identity key. Call it after
+     * the certificate and before the first `nextDeviceList` or `admit` of
+     * this account; until then a list that leaves this device out is
+     * refused as `unanchored`.
+     * @param {Uint8Array | number[]} list
+     */
+    anchorDeviceList(list) {
+        const ptr0 = passArray8ToWasm0(list, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.e2eedevice_anchorDeviceList(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Tries the candidate commits for the current epoch in position order
@@ -132,34 +176,23 @@ export class E2eeDevice {
         return v1;
     }
     /**
+     * Certifies another device of this account, and remembers it for the
+     * lists this device signs during the next day. Needs the identity key.
      * @param {Uint8Array | number[]} request
+     * @param {number} now_ms
      * @returns {Uint8Array}
      */
-    certifyDevice(request) {
+    certifyDevice(request, now_ms) {
+        const val2 = +now_ms;
         const ptr0 = passArray8ToWasm0(request, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_certifyDevice(this.__wbg_ptr, ptr0, len0);
+        const ret = wasm.e2eedevice_certifyDevice(this.__wbg_ptr, ptr0, len0, val2);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
-        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v2;
-    }
-    /**
-     * Checks a signed device list. Returns `{ account, counter, devices,
-     * stale: [{ groupId, device }] }`.
-     * @param {Uint8Array | number[]} list
-     * @returns {any}
-     */
-    checkDeviceList(list) {
-        const ptr0 = passArray8ToWasm0(list, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_checkDeviceList(this.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return takeFromExternrefTable0(ret[0]);
+        return v3;
     }
     /**
      * @param {string} group_id
@@ -283,16 +316,23 @@ export class E2eeDevice {
         return E2eeDevice.__wrap(ret[0]);
     }
     /**
-     * Starts a group. Returns `{ groupId, settings, members, welcome }`;
-     * the Welcome goes to every added account.
+     * Starts a group with the people picked, from the server's answer
+     * about each (`[{ account, answer }]`) and about this account. A
+     * person with nothing ready is left out and reported in `admissions`;
+     * throws `not-admitted` when no one is ready. Returns `{ groupId,
+     * settings, members, welcome, added, admissions }`; the Welcome goes
+     * to every added account.
      * @param {string} title
-     * @param {Array<any>} key_packages
+     * @param {Array<any>} people
+     * @param {any} own
+     * @param {number} now_ms
      * @returns {any}
      */
-    createGroup(title, key_packages) {
+    createGroup(title, people, own, now_ms) {
+        const val2 = +now_ms;
         const ptr0 = passStringToWasm0(title, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_createGroup(this.__wbg_ptr, ptr0, len0, key_packages);
+        const ret = wasm.e2eedevice_createGroup(this.__wbg_ptr, ptr0, len0, people, own, val2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -597,14 +637,17 @@ export class E2eeDevice {
         return v1;
     }
     /**
-     * Removes an account's devices and adds its new ones in one commit:
-     * letting a person who started fresh back in. Needs an admin.
+     * Removes an account's devices and adds the ones `admit` lets in from
+     * the server's answer, in one commit: letting a person who started
+     * fresh back in. Needs an admin, who accepted the identity change.
      * @param {string} group_id
      * @param {string} account
-     * @param {Array<any>} key_packages
+     * @param {any} answer
+     * @param {number} now_ms
      * @returns {any}
      */
-    letBackIn(group_id, account, key_packages) {
+    letBackIn(group_id, account, answer, now_ms) {
+        const val3 = +now_ms;
         let ptr0, len0, ptr1, len1;
         try {
             ptr0 = passStringToWasm0(group_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -616,7 +659,7 @@ export class E2eeDevice {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.e2eedevice_letBackIn(this.__wbg_ptr, ptr0, len0, ptr1, len1, key_packages);
+        const ret = wasm.e2eedevice_letBackIn(this.__wbg_ptr, ptr0, len0, ptr1, len1, answer, val3);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -636,7 +679,26 @@ export class E2eeDevice {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * Opens the account record. Returns `{ counter, json }`.
+     * What to do about this account's device list, from the server's
+     * answer about this account (its directory: list and certificates).
+     * Returns `{ step: "publish", list, counter }` (upload it; on a refused
+     * counter read again and call again), `{ step: "current" }`, `{ step:
+     * "signed-out" }`, `{ step: "held", reason }` or `{ step: "not-yet" }`.
+     * @param {any} own
+     * @param {number} now_ms
+     * @returns {any}
+     */
+    nextDeviceList(own, now_ms) {
+        const ret = wasm.e2eedevice_nextDeviceList(this.__wbg_ptr, own, now_ms);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Opens the account record, and anchors the list it carries. Returns
+     * `{ counter, json, listStale }`; seal the record again when
+     * `listStale` is set.
      * @param {Uint8Array | number[]} record
      * @returns {any}
      */
@@ -660,6 +722,21 @@ export class E2eeDevice {
             throw takeFromExternrefTable0(ret[1]);
         }
         return E2eeDevice.__wrap(ret[0]);
+    }
+    /**
+     * The newest list of this account this device checked, as it
+     * arrived: the `deviceList` an approver puts in the code handover and
+     * a device that holds the identity key puts in the account record.
+     * @returns {Uint8Array | undefined}
+     */
+    get ownDeviceList() {
+        const ret = wasm.e2eedevice_ownDeviceList(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
     }
     /**
      * Pins a key from the key directory on first use. Returns `first-seen`,
@@ -809,15 +886,25 @@ export class E2eeDevice {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * Removes devices given as `[{ account, deviceId }]`.
+     * Removes the devices of `account` that its newest checked list no
+     * longer names.
      * @param {string} group_id
-     * @param {Array<any>} devices
+     * @param {string} account
      * @returns {any}
      */
-    removeDevices(group_id, devices) {
-        const ptr0 = passStringToWasm0(group_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_removeDevices(this.__wbg_ptr, ptr0, len0, devices);
+    removeUnlisted(group_id, account) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(group_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(account, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.e2eedevice_removeUnlisted(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -981,33 +1068,34 @@ export class E2eeDevice {
         }
     }
     /**
-     * Signs this account's device list from device ids in hex. Needs the
-     * identity key. Changes nothing on this device: after the server
-     * accepts the list, check the list it keeps (`checkDeviceList`); when
-     * the server refuses it, read and check the server's list and sign
-     * again on top of it. A device the newest list no longer names was
-     * signed out and signs no list (`docs/wire.md` 3.3).
-     * @param {Array<any>} device_ids
-     * @returns {Uint8Array}
+     * The person signed out a device of this account here (hex id): the
+     * lists this device signs leave it out.
+     * @param {string} device_id
      */
-    signDeviceList(device_ids) {
-        const ret = wasm.e2eedevice_signDeviceList(this.__wbg_ptr, device_ids);
-        if (ret[3]) {
-            throw takeFromExternrefTable0(ret[2]);
+    signOut(device_id) {
+        const ptr0 = passStringToWasm0(device_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.e2eedevice_signOut(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v1;
     }
     /**
+     * Starts a DM from the server's answers about the peer and about this
+     * account. Throws `not-admitted` (with `admissions`) when no device of
+     * the peer may be added. Returns `{ groupId, peer, commit, welcome,
+     * groupInfo, added, admissions }`.
      * @param {string} peer
-     * @param {Array<any>} key_packages
+     * @param {any} theirs
+     * @param {any} own
+     * @param {number} now_ms
      * @returns {any}
      */
-    startDm(peer, key_packages) {
+    startDm(peer, theirs, own, now_ms) {
+        const val2 = +now_ms;
         const ptr0 = passStringToWasm0(peer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.e2eedevice_startDm(this.__wbg_ptr, ptr0, len0, key_packages);
+        const ret = wasm.e2eedevice_startDm(this.__wbg_ptr, ptr0, len0, theirs, own, val2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -1392,6 +1480,10 @@ function __wbg_get_imports() {
                 result = false;
             }
             const ret = result;
+            return ret;
+        },
+        __wbg_isArray_bcf1376d0d732d08: function(arg0) {
+            const ret = Array.isArray(arg0);
             return ret;
         },
         __wbg_length_186163212ffe79c3: function(arg0) {
