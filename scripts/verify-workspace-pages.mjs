@@ -116,12 +116,17 @@ try {
   await settings.getByRole('combobox', { name: 'Search settings' }).fill('signed-in devices')
   await settings.getByRole('option', { name: /Signed-in devices.*Account/ }).click()
   await settings.locator('[data-setting="device-sessions"]').waitFor()
-  assert.equal(await settings.locator('[data-section="account"]').getAttribute('aria-current'), 'page')
+  assert.equal(
+    await settings.locator('[data-section="account"]').getAttribute('aria-current'),
+    'page',
+  )
   await settings.locator('[data-section="messages"]').click()
   for (const setting of ['text-size', 'group-spacing']) {
     const row = settings.locator(`[data-setting="${setting}"]`)
     const slider = row.getByRole('slider')
-    const track = await slider.evaluate((input) => getComputedStyle(input).getPropertyValue('--slider-track'))
+    const track = await slider.evaluate((input) =>
+      getComputedStyle(input).getPropertyValue('--slider-track'),
+    )
     assert.match(track, /^linear-gradient\(/, `${setting} has a track with resolved theme colors`)
     const value = Number(await slider.inputValue())
     await slider.press('ArrowRight')
@@ -195,6 +200,42 @@ try {
     `${base}/api/v1/conversations/${conversation.id}`,
   )
   assert(leftChannel.ok())
+  await page.reload()
+  await ergo.click()
+  await page.waitForURL(`${base}/channel/ergo-lounge`)
+
+  // An encrypted group's channel is listed under Channels, also after a reload, and the
+  // collapsed list shows it by its title. Without a group record here, the title is generic.
+  const createdGroup = await context.request.post(`${base}/api/v1/networks/ergo/channels`, {
+    data: { name: `#e2ee-${'0123456789abcdef'.repeat(2)}` },
+  })
+  assert(createdGroup.ok())
+  const group = (await createdGroup.json()).conversation
+  await page.reload()
+  await ergo.click()
+  const groupRow = sidebar.locator(`#sidebar-section-channels [data-sort-id="${group.id}"]`)
+  await groupRow.waitFor()
+  assert.match(await groupRow.innerText(), /Encrypted group/)
+  assert.equal(
+    await sidebar
+      .locator('#sidebar-section-directs')
+      .getByRole('button', { name: /Encrypted group/ })
+      .count(),
+    0,
+  )
+  await groupRow.click()
+  await page.waitForURL(`${base}/channel/${group.id}`)
+  await page.reload()
+  await groupRow.waitFor()
+  assert.equal(page.url(), `${base}/channel/${group.id}`)
+  await sidebar.getByRole('button', { name: 'Hide conversations', exact: true }).click()
+  const compactGroup = page.locator('.sidebar-compact .numbered-channel[aria-current="page"]')
+  await compactGroup.waitFor()
+  assert.match(await compactGroup.getAttribute('aria-label'), /^Encrypted group/)
+  await page.getByRole('button', { name: 'Show conversations', exact: true }).click()
+  await sidebar.waitFor()
+  const leftGroup = await context.request.delete(`${base}/api/v1/conversations/${group.id}`)
+  assert(leftGroup.ok())
   await page.reload()
   await ergo.click()
   await page.waitForURL(`${base}/channel/ergo-lounge`)
@@ -392,9 +433,16 @@ try {
   await capabilityStatus.getByRole('radio', { name: 'Announced', exact: true }).click()
   await extensions.getByText('Available', { exact: true }).waitFor()
   await capabilityStatus.getByRole('radio', { name: 'Announced', exact: true }).press('Home')
-  const allCapabilities = capabilityStatus.getByRole('radio', { name: 'All', exact: true, checked: true })
+  const allCapabilities = capabilityStatus.getByRole('radio', {
+    name: 'All',
+    exact: true,
+    checked: true,
+  })
   await allCapabilities.waitFor()
-  assert.equal(await allCapabilities.evaluate((element) => element === document.activeElement), true)
+  assert.equal(
+    await allCapabilities.evaluate((element) => element === document.activeElement),
+    true,
+  )
   assert.equal(await capabilityStatus.locator('[role="radio"][tabindex="0"]').count(), 1)
   await mkdir('../.data/server-extensions-review', { recursive: true })
   await capabilityToggle.click()

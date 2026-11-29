@@ -5,6 +5,10 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+### Fixed
+
+- Experimental: an encrypted group you create or join now appears under Channels, with the server's other channels. Groups also show in the collapsed conversation list, by their name, and get a number key like other channels.
+
 ## v0.12.1 — 2026-11-28
 
 ### Fixed

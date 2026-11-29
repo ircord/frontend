@@ -1,7 +1,7 @@
 import type { Conversation } from '../../../shared/types/chat'
 import { sharedCollator } from '../../../shared/utils/intl'
 import { partyName } from '../../../shared/utils/party'
-import { sectionKey } from '../../../shared/utils/sidebar'
+import { conversationSection, sectionKey } from '../../../shared/utils/sidebar'
 import {
   isSortableSection,
   moveId,
@@ -33,13 +33,7 @@ export function useSidebarOrder() {
   const collator = sharedCollator(undefined, { numeric: true, sensitivity: 'base' })
   const byName = (a: Conversation, b: Conversation) => collator.compare(name(a), name(b))
 
-  /** Which section lists a conversation in the sidebar. Encrypted groups go with direct messages. */
-  const sectionOf = (c: Conversation) =>
-    c.favorite
-      ? 'favorites'
-      : c.kind === 'channel' && !c.party && !e2ee.isGroupChannel(c)
-        ? 'channels'
-        : 'directs'
+  const sectionOf = conversationSection
   const stored = (networkId: string, section: SortableSection) =>
     preferences.preferences.sidebarOrder[sectionKey(networkId, section)]
   const custom = (networkId: string, section: string) =>
