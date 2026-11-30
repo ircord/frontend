@@ -4849,6 +4849,8 @@ export interface components {
              * @example https://example.com/schemas/E2EEPasskeyHandoff.json
              */
             readonly $schema?: string;
+            /** @description The passkey's WebAuthn credential ID, base64url without padding, as allowCredentials lists it. Open the sealed result with it. */
+            credentialId: string;
             /**
              * Format: date-time
              * @description After this the page can no longer take the secret.

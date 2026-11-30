@@ -1,6 +1,7 @@
 import { askPasskeySecret, confirmForSecret, NoPasskeySecret } from '../../utils/passkeys'
 import { passkeyCancelled, type PasskeySecret } from '../../../shared/webauthn'
 import { fromBase64, sameBytes } from '../../../shared/e2ee/codec'
+import { PASSKEY_UNLOCK_CANCELLED } from '../../utils/platform'
 
 /**
  * Letting a passkey add devices to encrypted chats (ircord/issues#236), from Settings →
@@ -12,8 +13,26 @@ export function usePasskeyEncryption() {
   const { confirm } = usePrompt()
   const { t } = useI18n()
 
-  /** Whether this device can turn a passkey on: it holds the identity key, in a web browser. */
-  const canTurnOn = computed(() => e2ee.ready && !!e2ee.info.holdsIdentity && passkeysSupported())
+  /**
+   * Whether this device can turn a passkey on: it holds the identity key, in a web browser or in
+   * a desktop shell that turns passkeys on through the system browser.
+   */
+  const canTurnOn = computed(
+    () =>
+      e2ee.ready && !!e2ee.info.holdsIdentity && (passkeysSupported() || !!e2ee.desktopTurnOn),
+  )
+  /**
+   * In the desktop shell, where a turn-on stands: waiting for the browser (which Cancel stops),
+   * then storing after the browser answered.
+   */
+  const desktopStep = ref<'' | 'browser' | 'storing'>('')
+  function cancelDesktop() {
+    void e2ee.desktopTurnOn?.cancel().catch(() => {})
+  }
+  // Closing Settings while the browser waits stops the shell listening for it.
+  onScopeDispose(() => {
+    if (desktopStep.value === 'browser') cancelDesktop()
+  })
 
   /**
    * Turns `passkey` on. `given` is what the passkey's creation already returned: its secret, or
@@ -30,6 +49,7 @@ export function usePasskeyEncryption() {
       confirm: t('encryption.passkey.confirm'),
     })
     if (!ok) return ''
+    if (!passkeysSupported() && e2ee.desktopTurnOn) return turnOnFromDesktop(passkey)
     try {
       let secret = given.secret
       let target = passkey
@@ -68,10 +88,24 @@ export function usePasskeyEncryption() {
     }
   }
 
+  /** The desktop shell: the passkey prompt runs in the system browser. */
+  async function turnOnFromDesktop(passkey: { id: string; name: string }) {
+    desktopStep.value = 'browser'
+    try {
+      await e2ee.enablePasskeyFromDesktop(passkey.id, () => (desktopStep.value = 'storing'))
+      return t('encryption.passkey.turnedOn', { name: passkey.name })
+    } catch (error) {
+      if (error === PASSKEY_UNLOCK_CANCELLED) return ''
+      throw error
+    } finally {
+      desktopStep.value = ''
+    }
+  }
+
   async function turnOff(passkey: { id: string; name: string }) {
     await e2ee.disablePasskey(passkey.id)
     return t('encryption.passkey.turnedOff', { name: passkey.name })
   }
 
-  return { canTurnOn, turnOn, turnOff }
+  return { canTurnOn, turnOn, turnOff, desktopStep, cancelDesktop }
 }

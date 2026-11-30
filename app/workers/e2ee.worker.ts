@@ -13,6 +13,7 @@
 import init, {
   E2eeDevice,
   E2eeHandoffKey,
+  type E2eeAuthenticatedUnlock,
   type E2eePasskeyUnlock,
   envelopeClass,
 } from '../e2ee/vendor/ircord_e2ee_wasm.js'
@@ -53,10 +54,19 @@ let queue: Promise<unknown> = Promise.resolve()
  */
 let handoffKey: E2eeHandoffKey | undefined
 let handoff: E2eePasskeyUnlock | undefined
+/** What a turn-on page sealed with the hand-off's secret: it may seal a wrap (wire.md 12.5.1). */
+let authenticated: E2eeAuthenticatedUnlock | undefined
 function dropHandoff() {
   handoffKey?.free()
   handoff?.free()
-  handoffKey = handoff = undefined
+  authenticated?.free()
+  handoffKey = handoff = authenticated = undefined
+}
+function takeHandoffKey() {
+  const key = handoffKey
+  handoffKey = undefined
+  if (!key) throw Object.assign(new Error('No hand-off was started'), { code: 'passkey' })
+  return key
 }
 function needHandoff() {
   if (!handoff)
@@ -227,12 +237,32 @@ const methods: Record<string, (...args: never[]) => unknown> = {
   },
   /** Opens what the page sealed, once; returns the passkey's credential ID. */
   openHandoff(sealed: Uint8Array) {
-    const key = handoffKey
-    handoffKey = undefined
-    if (!key) throw Object.assign(new Error('No hand-off was started'), { code: 'passkey' })
     // open() consumes the key pair, whatever it finds.
-    handoff = key.open(sealed)
+    handoff = takeHandoffKey().open(sealed)
     return handoff.credentialId
+  },
+  /**
+   * Turning a passkey on from the app: opens what the page sealed, once, only if it carries the
+   * hand-off's secret and is of the chosen passkey. Returns its credential ID.
+   */
+  openHandoffWithSecret(sealed: Uint8Array, secret: Uint8Array, credentialId: Uint8Array) {
+    try {
+      // openWithSecret() consumes the key pair, whatever it finds.
+      authenticated = takeHandoffKey().openWithSecret(sealed, secret, credentialId)
+    } finally {
+      secret.fill(0)
+    }
+    return authenticated.credentialId
+  },
+  /** Seals the identity key under what openHandoffWithSecret opened, as its passkey's wrap. */
+  sealPasskeyWrapFromHandoff() {
+    try {
+      if (!authenticated)
+        throw Object.assign(new Error('No passkey was handed to this app'), { code: 'passkey' })
+      return need().sealPasskeyWrapFromHandoff(authenticated)
+    } finally {
+      dropHandoff()
+    }
   },
   createFromHandoff(account: string, wrap: Uint8Array, identityKey: Uint8Array) {
     if (device) throw Object.assign(new Error('This device already has keys'), { code: 'state' })

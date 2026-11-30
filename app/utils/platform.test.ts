@@ -49,6 +49,42 @@ test('browser sign-in is offered only by a desktop shell that reports it', async
   assert.deepEqual(commands, ['browser_sign_in', 'cancel_browser_sign_in'])
 })
 
+test('turning a passkey on is offered only by a desktop shell that reports it', async () => {
+  const commands: Array<[string, unknown]> = []
+  const core = {
+    invoke: async (command: string, args: unknown) => {
+      commands.push([command, args])
+      return command === 'passkey_unlock' ? { unlock: 'sealed' } : undefined
+    },
+  }
+  const web = createPlatform(asWindow({ navigator: { userAgent: '' } }))
+  const older = createPlatform(asWindow({
+    __IRCordDesktop: { titleBar: 'linux', supportsPasskeyUnlock: true },
+    __TAURI__: { core },
+  }))
+  const shell = createPlatform(asWindow({
+    __IRCordDesktop: { titleBar: 'linux', supportsPasskeyUnlock: true, supportsPasskeyTurnOn: true },
+    __TAURI__: { core },
+  }))
+  assert.equal(web.passkeyTurnOn, undefined)
+  assert.equal(older.passkeyTurnOn, undefined)
+  assert.ok(older.passkeyUnlock)
+  assert.equal(
+    await shell.passkeyTurnOn?.start('key', { handoff: 'h1', passkey: 'p1' }, 'example.org'),
+    'sealed',
+  )
+  await shell.passkeyTurnOn?.start('key', { handoff: 'h2', passkey: 'p2' })
+  await shell.passkeyTurnOn?.cancel()
+  // Joining with a passkey still sends neither hand-off argument.
+  await shell.passkeyUnlock?.start('key')
+  assert.deepEqual(commands, [
+    ['passkey_unlock', { unlock: 'key', rp: 'example.org', handoff: 'h1', passkey: 'p1' }],
+    ['passkey_unlock', { unlock: 'key', handoff: 'h2', passkey: 'p2' }],
+    ['cancel_passkey_unlock', undefined],
+    ['passkey_unlock', { unlock: 'key' }],
+  ])
+})
+
 test('a cancelled browser sign-in shows nothing, whichever side cancelled', () => {
   // The shell rejects with the same text for the app's Cancel and the browser page's Cancel.
   assert.equal(browserSignInFailure(BROWSER_SIGN_IN_CANCELLED), undefined)

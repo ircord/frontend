@@ -75,6 +75,7 @@ import {
   type MarkChange,
   type RecordDevice,
 } from '../../shared/e2ee/passkey'
+import { DesktopTurnOnError, turnOnFromDesktop } from '../../shared/e2ee/desktop-turn-on'
 import type { PasskeySecret } from '../../shared/webauthn'
 import { E2eeClient, E2eeError, e2eeSupported } from '../utils/e2ee-client'
 import { ApiError } from '../../shared/api/client'
@@ -2981,6 +2982,67 @@ export const useE2eeStore = defineStore('e2ee', () => {
     await flow(() => writeRecord([], true)).catch(() => {})
   }
 
+  /**
+   * The desktop shell turns a passkey on through the system browser (docs/desktop-sign-in.md,
+   * "Turning a passkey on from the app"; shared/e2ee/desktop-turn-on.ts): the server's hand-off
+   * secret shows that the answer came from that passkey's prompt, so only then does the worker
+   * seal the identity key under it. Needs the identity key. `returned` runs once the browser has
+   * answered, before the wrap is sealed and stored. Rejects with PASSKEY_UNLOCK_CANCELLED when the
+   * person cancels, or with a readable Error.
+   */
+  const desktopTurnOn = computed(() => usePlatform().passkeyTurnOn)
+  async function enablePasskeyFromDesktop(passkeyId: string, returned?: () => void) {
+    const bridge = desktopTurnOn.value
+    if (!bridge) throw new Error(t('encryption.passkey.unsupportedDesktop'))
+    if (!ready.value || !info.value.holdsIdentity) throw new Error(t('encryption.passkey.needsKey'))
+    const rpId = (wraps.value ?? (await refreshWraps()))?.rpId
+    try {
+      wraps.value = await turnOnFromDesktop(
+        {
+          generation: async () => (await apiClient().e2eeOwnDirectory()).identity?.generation,
+          createHandoff: (id) => apiClient().e2eeCreatePasskeyHandoff(id),
+          notFound: status404,
+          handoffKey: () => call<Uint8Array>('handoffKey'),
+          openPage: async (publicKey, turnOn, rp) => {
+            const sealed = await bridge.start(publicKey, turnOn, rp)
+            returned?.()
+            return sealed
+          },
+          openWithSecret: (sealed, secret, credentialId) =>
+            call<Uint8Array>('openHandoffWithSecret', sealed, secret, credentialId),
+          sealWrap: () => call<Uint8Array>('sealPasskeyWrapFromHandoff'),
+          dropHandoff: async () => {
+            await call('dropHandoff')
+          },
+          putWrap: (id, body) => apiClient().e2eePutPasskeyWrap(id, body),
+          // A failed read proves nothing either way: the wrap stays, and the person tries again.
+          wraps: () =>
+            apiClient()
+              .e2eePasskeyWraps()
+              .catch(() => undefined),
+          deleteWrap: (id) => apiClient().e2eeDeletePasskeyWrap(id),
+        },
+        passkeyId,
+        rpId,
+      )
+    } catch (error) {
+      if (!(error instanceof DesktopTurnOnError)) throw error
+      if (error.reason !== 'needsKey' && error.reason !== 'gone') void refreshWraps()
+      throw new Error(
+        {
+          needsKey: t('encryption.passkey.needsKey'),
+          gone: t('encryption.passkey.gone'),
+          notFromPage: t('encryption.passkey.notFromPage'),
+          checkFailed: t('encryption.passkey.checkFailed'),
+          whichPasskey: t('encryption.passkey.whichPasskey'),
+        }[error.reason],
+        { cause: error },
+      )
+    }
+    offerPasskey(false)
+    await flow(() => writeRecord([], true)).catch(() => {})
+  }
+
   /** Stops a passkey adding devices. Devices it added keep their keys. */
   async function disablePasskey(passkeyId: string) {
     if ((wraps.value?.passkeys ?? []).every((p) => p.passkeyId === passkeyId)) expectWrapsGone()
@@ -3434,11 +3496,13 @@ export const useE2eeStore = defineStore('e2ee', () => {
     refreshWraps,
     readRecord,
     enablePasskey,
+    enablePasskeyFromDesktop,
     disablePasskey,
     forgetPasskey,
     addWithPasskey,
     addWithDesktopPasskey,
     desktopUnlock,
+    desktopTurnOn,
     signInSecret,
     passkeyFailure,
     addedWith: computed(() => addedWith),
