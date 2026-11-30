@@ -7,8 +7,6 @@
  * Settings does and spends that confirmation to complete the hand-off. The app then collects a
  * confirmation of its own session. Nothing secret goes into an address.
  */
-import { useQuery } from '@pinia/colada'
-import { passkeysQuery } from '../../queries/passkeys'
 import { confirmWithPasskey } from '../../utils/passkeys'
 import { confirmRequest, handoffCallback } from '../../../shared/handoff'
 import { passkeyCancelled } from '../../../shared/webauthn'
@@ -19,74 +17,66 @@ const auth = useAuthStore()
 const request = confirmRequest(useRoute().query)
 const state = ref<'ask' | 'working' | 'done' | 'cancelled'>('ask')
 const error = ref('')
-const supported =
-  typeof window !== 'undefined' &&
-  typeof window.PublicKeyCredential === 'function' &&
-  typeof navigator.credentials?.get === 'function'
+/**
+ * The hand-off cannot be completed any more: it expired, was used, or is not this account's.
+ * Another try would ask for the passkey only to fail the same way, so only Cancel stays.
+ */
+const gone = ref(false)
 const username = computed(() => auth.account?.username ?? '')
 
-const passkeyList = useQuery({ ...passkeysQuery, enabled: () => !!request && auth.passkeys })
+const { supported, passkeyList, passkeysOff, loadError, retryLoad } = useDesktopPasskeyGate(
+  () => !!request,
+)
 /**
- * This account has no passkeys, so it cannot be the app's: the server starts a hand-off only for
- * an account with one. Decided only from a loaded list, so a slow server never claims it.
+ * This account has no passkeys. The server starts a hand-off only for an account with one, so
+ * this is most likely not the app's account. Decided only from a loaded list, so a slow server
+ * never claims it.
  */
 const noPasskeys = computed(
   () => passkeyList.status.value === 'success' && !passkeyList.data.value?.passkeys.length,
 )
-/** The server has passkeys turned off: no hand-off can be completed here. */
-const passkeysOff = computed(
-  () =>
-    !!request &&
-    supported &&
-    auth.registration.status === 'success' &&
-    auth.registration.data?.passkeys !== true,
-)
-/** Why the server policy or the passkey list could not be read; the page offers to try again. */
-const loadError = computed(() => {
-  if (!request) return ''
-  const failed =
-    auth.registration.status === 'error'
-      ? auth.registration.error
-      : passkeyList.status.value === 'error'
-        ? passkeyList.error.value
-        : undefined
-  return failed ? errorText(failed, (key) => t(key)) : ''
-})
-function retryLoad() {
-  if (auth.registration.status === 'error') void auth.registration.refetch()
-  else void passkeyList.refetch()
-}
 const ready = computed(
   () =>
     supported &&
     passkeyList.status.value === 'success' &&
     !noPasskeys.value &&
     !passkeysOff.value &&
-    !loadError.value,
+    !loadError.value &&
+    !gone.value,
 )
 
-/** Why completing the hand-off failed, by the server's answer. */
-function confirmErrorText(e: unknown) {
+/** Why the server refused to complete the hand-off with this browser's confirmation. */
+function completeErrorText(e: unknown) {
   const status = errorStatus(e)
-  if (status === 404) return t('desktopConfirm.handoffGone')
+  if (status === 404) {
+    gone.value = true
+    return t('desktopConfirm.handoffGone')
+  }
   if (status === 403) return t('desktopConfirm.confirmationExpired')
-  return passkeyErrorText(e, (key) => t(key))
+  return errorText(e, (key) => t(key))
 }
 
 async function confirm() {
   if (!request || !ready.value) return
   error.value = ''
   state.value = 'working'
+  let confirmation: string
   try {
-    const confirmation = await confirmWithPasskey()
-    await apiClient().completeConfirmHandoff(request.handoff, { confirmation })
-    state.value = 'done'
-    location.replace(handoffCallback(request.port, { confirmed: true }))
+    confirmation = await confirmWithPasskey()
   } catch (e) {
     state.value = 'ask'
-    if (passkeyCancelled(e)) return
-    error.value = confirmErrorText(e)
+    if (!passkeyCancelled(e)) error.value = passkeyErrorText(e, (key) => t(key))
+    return
   }
+  try {
+    await apiClient().completeConfirmHandoff(request.handoff, { confirmation })
+  } catch (e) {
+    state.value = 'ask'
+    error.value = completeErrorText(e)
+    return
+  }
+  state.value = 'done'
+  location.replace(handoffCallback(request.port, { confirmed: true }))
 }
 function cancel() {
   if (!request) return
@@ -126,7 +116,10 @@ function cancel() {
         {{ $t('desktopConfirm.cancelled') }}
       </p>
       <template v-else>
+        <!-- An account without passkeys is most likely not the app's, so the page does not say
+             that the app acts on "your account" here. -->
         <p
+          v-if="!noPasskeys"
           class="text-[14px] text-muted-foreground leading-[1.55]"
           data-desktop-confirm-body
         >

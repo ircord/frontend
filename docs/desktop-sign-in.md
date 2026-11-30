@@ -142,7 +142,7 @@ outside the workspace. It then:
    `http://127.0.0.1:{port}/callback?error=cancelled`.
 
 The callback carries no secret. The confirmation the app collects is valid only for the session
-that started the hand-off, so a callback from anyone else gives them nothing to use.
+that started the hand-off. A callback from anyone else gives them nothing to use.
 
 ### Adding a passkey from the app
 
@@ -249,9 +249,11 @@ app cannot turn this on.
   wrap again and says that it could not tell which passkey was used.
 - A confirm page without a valid `handoff`, `port` and `action` says that the link is not
   complete. It returns nothing.
-- The confirm page's account has no passkeys: the browser is signed in to another account, since
-  the server starts a hand-off only for an account with a passkey. The page says so and offers no
-  **Confirm with a passkey**. So does a server with passkeys turned off.
+- The confirm page's account has no passkeys. Either the browser is signed in to another account,
+  or the account's last passkey was removed after the app started. The page says that the app may
+  use another account, and offers no **Confirm with a passkey**. A server with passkeys turned off
+  also gets no **Confirm with a passkey**.
+- After a `404` from the complete route, the confirm page offers only **Cancel**.
 - `404` from the complete route: the hand-off expired, was completed, belongs to another account,
   or was started on this browser's session. The page says to start again from the app.
 - `403` from the complete route: the confirmation expired. The hand-off stays, and the page says
@@ -271,9 +273,9 @@ app cannot turn this on.
 
 ## Source
 
-- [Hand-off pages](../app/components/account/DesktopSignIn.vue) and
-  [the unlock page](../app/components/account/DesktopUnlock.vue) and
-  [the confirm page](../app/components/account/DesktopConfirm.vue)
+- Pages: [DesktopSignIn.vue](../app/components/account/DesktopSignIn.vue),
+  [DesktopUnlock.vue](../app/components/account/DesktopUnlock.vue) and
+  [DesktopConfirm.vue](../app/components/account/DesktopConfirm.vue)
 - [Query checks, code request and callback address](../shared/handoff.ts)
 - [Sealing for the app](../app/utils/e2ee-handoff.ts)
 - [Desktop shell bridge](../app/utils/platform.ts)

@@ -3,13 +3,16 @@
 // hand-off over its own session, opens /desktop/confirm with the hand-off's ID, waits on its
 // loopback listener, and collects a confirmation of its own session.
 //
-// 1. Without a session, the page shows sign-in first. A link that is not complete says so.
-// 2. The page says what the app asks to do. Cancel returns error=cancelled to the app.
-// 3. A confirmation the server refuses (403) says to try again, and the hand-off stays. Then the
-//    passkey confirms: the app gets confirmed=1, collects a confirmation, and changes the
-//    password with it. A second collect and a second complete are refused.
+// 1. Without a session, the page shows sign-in for the desktop app first. A link that is not
+//    complete says so.
+// 2. The page says what the app asks to do. Cancel returns error=cancelled to the app. With
+//    passkeys off, a failed passkey list, or a browser without passkeys, it offers no Confirm.
+// 3. A 404 from the passkey step is not taken for a lost hand-off. A confirmation the server
+//    refuses (403) says to try again, and the hand-off stays. Then the passkey confirms: the app
+//    gets confirmed=1, collects a confirmation, and changes the password with it. A second
+//    collect, a second complete and a replayed confirmation are refused.
 // 4. An account without passkeys says that the app may use another account. Another account
-//    with a passkey of its own is refused the hand-off.
+//    with a passkey of its own is refused the hand-off, and then only Cancel is offered.
 // 5. The app deletes the account with a collected confirmation.
 //
 // Needs a backend with passkeys on, whose public URL is this page's origin on localhost or HTTPS,
@@ -181,6 +184,7 @@ try {
   const early = await startHandoff(app)
   await signedOut.goto(confirmUrl(1024, early.id, 'password'))
   await signedOut.getByRole('button', { name: 'Sign in with a passkey' }).waitFor()
+  await signedOut.getByText('Sign in here to continue to the IRCord desktop app.').waitFor()
   assert(
     (await signedOut.locator('[data-desktop-confirm]').count()) === 0,
     'the confirm page ran without a session',
@@ -208,14 +212,74 @@ try {
   const cancelled = await cancelBack.query
   assert(cancelled.error === 'cancelled', `Cancel returned ${JSON.stringify(cancelled)}`)
 
+  step('passkeys off, a failed passkey list, and a browser without passkeys offer no Confirm')
+  const confirmButton = (page) => page.getByRole('button', { name: 'Confirm with a passkey' })
+  await alice.page.route('**/api/v1/auth/registration', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), passkeys: false } })
+  })
+  await alice.page.goto(confirmUrl(1024, early.id, 'password'))
+  await alice.page.locator('[data-desktop-passkeys-off]').waitFor()
+  assert(await confirmButton(alice.page).isDisabled(), 'Confirm is offered with passkeys off')
+  assert(
+    (await alice.page.locator('[data-desktop-other-account]').count()) === 0,
+    'passkeys off said “another account”',
+  )
+  await alice.page.unroute('**/api/v1/auth/registration')
+  await alice.page.route('**/api/v1/auth/passkeys', (route) =>
+    route.fulfill({ status: 500, json: { title: 'Internal Server Error', detail: 'list failed' } }),
+  )
+  await alice.page.goto(confirmUrl(1024, early.id, 'password'))
+  await alice.page.locator('[data-desktop-load-failed]').getByText('list failed').waitFor()
+  assert(await confirmButton(alice.page).isDisabled(), 'Confirm is offered after a failed list')
+  assert(
+    (await alice.page.locator('[data-desktop-other-account]').count()) === 0,
+    'a failed list said “another account”',
+  )
+  await alice.page.unroute('**/api/v1/auth/passkeys')
+  await alice.page.getByRole('button', { name: 'Try again' }).click()
+  // Try again offers Confirm once the list loads.
+  await alice.page.locator('[data-desktop-confirm-action]:not([disabled])').waitFor()
+  const noWebAuthn = await alice.context.newPage()
+  await noWebAuthn.addInitScript(() =>
+    Object.defineProperty(window, 'PublicKeyCredential', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    }),
+  )
+  await noWebAuthn.goto(confirmUrl(1024, early.id, 'password'))
+  await noWebAuthn.getByText('This browser cannot use passkeys.').waitFor()
+  assert(
+    await confirmButton(noWebAuthn).isDisabled(),
+    'Confirm is offered without browser passkeys',
+  )
+  await noWebAuthn.close()
+
   step('before the browser confirms, collect answers 409')
   const handoff = await startHandoff(app)
   const pending = await collect(app, handoff.id)
   assert(pending.status() === 409, `collect before completing answered ${pending.status()}`)
 
-  step('a refused confirmation says to try again, and the hand-off stays')
+  step('a 404 from the passkey step is not taken for a lost hand-off')
   const back = await loopback()
   await alice.page.goto(confirmUrl(back.port, handoff.id, 'password'))
+  await alice.page.route('**/api/v1/auth/passkeys/confirmation/options', (route) =>
+    route.fulfill({ status: 404, json: { title: 'Not Found', detail: 'passkeys are off' } }),
+  )
+  await alice.page.getByRole('button', { name: 'Confirm with a passkey' }).click()
+  await alice.page.getByRole('alert').getByText('passkeys are off').waitFor()
+  assert(
+    (await alice.page.getByText(/This request expired/).count()) === 0,
+    'a 404 from the passkey step said the request expired',
+  )
+  assert(
+    await alice.page.getByRole('button', { name: 'Confirm with a passkey' }).isEnabled(),
+    'a 404 from the passkey step ended the page',
+  )
+  await alice.page.unroute('**/api/v1/auth/passkeys/confirmation/options')
+
+  step('a refused confirmation says to try again, and the hand-off stays')
   await alice.page.route('**/confirmation-handoffs/*/complete', (route) =>
     route.continue({ postData: JSON.stringify({ confirmation: 'not-a-confirmation' }) }),
   )
@@ -237,6 +301,11 @@ try {
   assert(typeof confirmation === 'string' && confirmation, 'collect returned no confirmation')
   const again = await collect(app, handoff.id)
   assert(again.status() === 404, `a second collect answered ${again.status()}`)
+  const secondComplete = await alice.context.request.post(
+    `${url}/api/v1/auth/passkeys/confirmation-handoffs/${handoff.id}/complete`,
+    { headers: origin, data: { confirmation: 'any' } },
+  )
+  assert(secondComplete.status() === 404, `a second complete answered ${secondComplete.status()}`)
   const changed = await app.request.post(`${url}/api/v1/auth/password`, {
     headers: origin,
     data: { confirmation, password: newPassword },
@@ -254,6 +323,10 @@ try {
   await bob.page.goto(confirmUrl(bobBack.port, forBob.id, 'delete-account'))
   await bob.page.locator('[data-desktop-other-account]').waitFor()
   assert(
+    (await bob.page.locator('[data-desktop-confirm-body]').count()) === 0,
+    'an account without passkeys is told the app acts on its account',
+  )
+  assert(
     await bob.page.getByRole('button', { name: 'Confirm with a passkey' }).isDisabled(),
     'an account without passkeys could confirm',
   )
@@ -266,6 +339,11 @@ try {
   await bob.page
     .getByText(/This request expired, was used already, or is for another account/)
     .waitFor()
+  assert(
+    await bob.page.getByRole('button', { name: 'Confirm with a passkey' }).isDisabled(),
+    'Confirm is still offered after the hand-off was refused',
+  )
+  assert(await bob.page.getByRole('button', { name: 'Cancel' }).isEnabled(), 'Cancel is gone')
   await shot(bob, '04-other-account')
   bobBack.close()
 

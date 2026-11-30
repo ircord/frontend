@@ -14,8 +14,6 @@
  * Either way it seals the result to the app's one-time public key and returns it to the app's
  * loopback listener. No secret goes into an address or into storage.
  */
-import { useQuery } from '@pinia/colada'
-import { passkeysQuery } from '../../queries/passkeys'
 import {
   askPasskeySecret,
   HandoffInvalid,
@@ -38,12 +36,9 @@ const error = ref('')
  * give one, so the error links to Add a passkey in a new tab; this page keeps the app's request.
  */
 const addAgain = ref(false)
-const supported =
-  typeof window !== 'undefined' &&
-  typeof window.PublicKeyCredential === 'function' &&
-  typeof navigator.credentials?.get === 'function'
-
-const passkeyList = useQuery({ ...passkeysQuery, enabled: () => !!turnOn && auth.passkeys })
+const { supported, passkeyList, passkeysOff, loadError, retryLoad } = useDesktopPasskeyGate(
+  () => !!turnOn,
+)
 /** The passkey the app asks to turn on, when it is one of this account's. */
 const passkey = computed(() =>
   passkeyList.data.value?.passkeys.find((p) => p.id === turnOn?.passkey),
@@ -55,29 +50,6 @@ const passkey = computed(() =>
 const otherAccount = computed(
   () => !!turnOn && passkeyList.status.value === 'success' && !passkey.value,
 )
-/** The server has passkeys turned off: no hand-off can be taken here. */
-const passkeysOff = computed(
-  () =>
-    !!turnOn &&
-    supported &&
-    auth.registration.status === 'success' &&
-    auth.registration.data?.passkeys !== true,
-)
-/** Why the server policy or the passkey list could not be read; the page offers to try again. */
-const loadError = computed(() => {
-  if (!turnOn) return ''
-  const failed =
-    auth.registration.status === 'error'
-      ? auth.registration.error
-      : passkeyList.status.value === 'error'
-        ? passkeyList.error.value
-        : undefined
-  return failed ? errorText(failed, (key) => t(key)) : ''
-})
-function retryLoad() {
-  if (auth.registration.status === 'error') void auth.registration.refetch()
-  else void passkeyList.refetch()
-}
 const title = computed(() =>
   turnOn
     ? passkey.value
