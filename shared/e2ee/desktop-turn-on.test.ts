@@ -14,7 +14,8 @@ const other = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
 const secret = new Uint8Array(32).fill(7)
 const publicKey = new Uint8Array(32).fill(9)
 const sealedBytes = Uint8Array.of(2, 1, 2, 3)
-const notFound = Object.assign(new Error('not found'), { status: 404 })
+const identityKey = new Uint8Array(32).fill(5)
+const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status })
 
 /**
  * A fake shell, server and worker. The worker's openWithSecret opens only an answer with the
@@ -25,7 +26,8 @@ function fake(overrides: Partial<DesktopTurnOnSteps> & { stored?: Uint8Array; ha
   const wraps = new Map<string, string>()
   let given: { secret: Uint8Array; credentialId: Uint8Array } | undefined
   const steps: DesktopTurnOnSteps = {
-    generation: async () => 3,
+    identity: async () => ({ generation: 3, identityKey }),
+    deviceIdentityKey: () => identityKey,
     createHandoff: async (passkeyId) => {
       log.push(`create ${passkeyId}`)
       return {
@@ -36,7 +38,7 @@ function fake(overrides: Partial<DesktopTurnOnSteps> & { stored?: Uint8Array; ha
         ...overrides.handoff,
       }
     },
-    notFound: (error) => (error as { status?: number }).status === 404,
+    status: (error) => (error as { status?: number }).status,
     handoffKey: async () => {
       log.push('key')
       return publicKey
@@ -153,15 +155,59 @@ test('a wraps list that cannot be read leaves the wrap for another try', async (
 test('a removed passkey or a server without hand-offs says so', async () => {
   const { steps, log } = fake({
     createHandoff: async () => {
-      throw notFound
+      throw httpError(404)
     },
   })
   await assert.rejects(turnOnFromDesktop(steps, 'p1'), reason('gone'))
   assert.deepEqual(log, [])
 })
 
-test('without an identity generation nothing is asked', async () => {
-  const { steps, log } = fake({ generation: async () => undefined })
-  await assert.rejects(turnOnFromDesktop(steps, 'p1'), reason('needsKey'))
-  assert.deepEqual(log, [])
+test('a hand-off without its credential ID or secret is an older server', async () => {
+  for (const handoff of [{ credentialId: undefined }, { secret: undefined }]) {
+    const { steps, log } = fake({ handoff: handoff as Partial<DesktopHandoff> })
+    await assert.rejects(turnOnFromDesktop(steps, 'p1'), reason('gone'))
+    assert.ok(!log.some((line) => line.startsWith('page')))
+  }
+})
+
+test('too many hand-offs says to wait', async () => {
+  const { steps } = fake({
+    createHandoff: async () => {
+      throw httpError(409)
+    },
+  })
+  await assert.rejects(turnOnFromDesktop(steps, 'p1'), reason('limit'))
+})
+
+test('without the identity key, or with another identity, nothing is asked', async () => {
+  for (const override of [
+    { identity: async () => undefined },
+    { deviceIdentityKey: () => undefined },
+    { identity: async () => ({ generation: 3, identityKey: new Uint8Array(32) }) },
+  ]) {
+    const { steps, log } = fake(override)
+    await assert.rejects(turnOnFromDesktop(steps, 'p1'), reason('needsKey'))
+    assert.deepEqual(log, [])
+  }
+})
+
+test('the identity is read again after the browser answered', async () => {
+  // Another device starts fresh while the person is at the browser: nothing is sealed.
+  let reads = 0
+  const fresh = fake({
+    identity: async () =>
+      reads++ ? { generation: 4, identityKey: new Uint8Array(32) } : { generation: 3, identityKey },
+  })
+  await assert.rejects(turnOnFromDesktop(fresh.steps, 'p1'), reason('needsKey'))
+  assert.ok(!fresh.log.includes('seal'))
+  assert.ok(fresh.log.includes('drop'))
+  assert.equal(fresh.wraps.size, 0)
+
+  // The same identity under a newer generation: the wrap is stored under the newer one.
+  reads = 0
+  const newer = fake({
+    identity: async () => ({ generation: reads++ ? 4 : 3, identityKey }),
+  })
+  await turnOnFromDesktop(newer.steps, 'p1')
+  assert.ok(newer.log.some((line) => line.startsWith('put p1 4 ')))
 })

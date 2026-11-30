@@ -285,6 +285,8 @@
       "storing": "Turning on “{name}”…",
       "notFromPage": "The browser’s answer did not come from the page IRCord opened, or this server’s web page cannot do this yet. Try turning it on again.",
       "gone": "That passkey was removed, or this server cannot turn passkeys on from the app yet.",
+      "limit": "IRCord asked for this passkey too many times. Wait five minutes, then try again.",
+      "noPasskeysDesktop": "Add a passkey in IRCord in a web browser first.",
       "turnedOn": "“{name}” can now add devices to your encrypted chats.",
       "turnedOnOther": "You used “{name}”, so that passkey can now add devices to your encrypted chats.",
       "turnedOff": "“{name}” no longer adds devices. Devices it added keep their keys.",

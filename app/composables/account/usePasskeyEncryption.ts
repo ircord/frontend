@@ -1,7 +1,7 @@
 import { askPasskeySecret, confirmForSecret, NoPasskeySecret } from '../../utils/passkeys'
 import { passkeyCancelled, type PasskeySecret } from '../../../shared/webauthn'
 import { fromBase64, sameBytes } from '../../../shared/e2ee/codec'
-import { PASSKEY_UNLOCK_CANCELLED } from '../../utils/platform'
+import { passkeyUnlockCancelled } from '../../utils/platform'
 
 /**
  * Letting a passkey add devices to encrypted chats (ircord/issues#236), from Settings →
@@ -95,7 +95,7 @@ export function usePasskeyEncryption() {
       await e2ee.enablePasskeyFromDesktop(passkey.id, () => (desktopStep.value = 'storing'))
       return t('encryption.passkey.turnedOn', { name: passkey.name })
     } catch (error) {
-      if (error === PASSKEY_UNLOCK_CANCELLED) return ''
+      if (passkeyUnlockCancelled(error)) return ''
       throw error
     } finally {
       desktopStep.value = ''

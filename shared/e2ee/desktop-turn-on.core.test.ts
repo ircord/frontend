@@ -6,16 +6,17 @@ import { fileURLToPath } from 'node:url'
 import {
   E2eeDevice,
   E2eeHandoffKey,
-  type E2eeAuthenticatedUnlock,
   initSync,
   sealHandoff,
   sealHandoffWithSecret,
 } from '../../app/e2ee/vendor/ircord_e2ee_wasm.js'
 import { fromBase64, toBase64, toBase64Url } from './codec'
 import { DesktopTurnOnError, turnOnFromDesktop, type DesktopTurnOnSteps } from './desktop-turn-on'
+import { handoffSlot } from './handoff-slot'
 
-// The same turn-on against the vendored encryption core: the shell's bridge is stubbed and plays
-// the browser page, which seals the passkey's PRF output with the hand-off's secret.
+// The same turn-on against the vendored encryption core and the hand-off slot the worker runs
+// (app/workers/e2ee.worker.ts): the shell's bridge is stubbed and plays the browser page, which
+// seals the passkey's PRF output with the hand-off's secret.
 initSync({
   module: readFileSync(
     fileURLToPath(new URL('../../app/e2ee/vendor/ircord_e2ee_wasm_bg.wasm', import.meta.url)),
@@ -36,48 +37,32 @@ const credentialId = new Uint8Array(randomBytes(16))
 const prf = new Uint8Array(randomBytes(32))
 
 /**
- * The app's side as the store and worker wire it, over the real core, with the server in memory.
- * `page` plays the browser page from the hand-off secret the server released.
+ * The app's side as the store and worker wire it, over the real core and the worker's hand-off
+ * slot, with the server in memory. `page` plays the browser page from the hand-off secret the
+ * server released.
  */
 function app(page: (publicKey: Uint8Array, secret: Uint8Array) => Uint8Array) {
   const device = E2eeDevice.createAccount(memory(), 'alice')
   const secret = new Uint8Array(randomBytes(32))
   const wraps = new Map<string, string>()
-  let key: E2eeHandoffKey | undefined
-  let opened: E2eeAuthenticatedUnlock | undefined
+  const slot = handoffSlot(() => new E2eeHandoffKey())
   const steps: DesktopTurnOnSteps = {
-    generation: async () => 1,
+    identity: async () => ({ generation: 1, identityKey: device.identityKey! }),
+    deviceIdentityKey: () => device.identityKey,
     createHandoff: async (passkeyId) => ({
       id: 'h1',
       passkeyId,
       credentialId: toBase64Url(credentialId),
       secret: toBase64(secret),
     }),
-    notFound: () => false,
-    handoffKey: async () => {
-      key = new E2eeHandoffKey()
-      return key.publicKey
-    },
+    status: () => undefined,
+    handoffKey: async () => slot.start(),
     openPage: async (publicKey) => toBase64Url(page(fromBase64(publicKey), secret)),
-    openWithSecret: async (sealed, s, credential) => {
-      const k = key!
-      key = undefined
-      opened = k.openWithSecret(sealed, s, credential)
-      return opened.credentialId
-    },
-    sealWrap: async () => {
-      try {
-        return device.sealPasskeyWrapFromHandoff(opened!)
-      } finally {
-        opened?.free()
-        opened = undefined
-      }
-    },
-    dropHandoff: async () => {
-      key?.free()
-      opened?.free()
-      key = opened = undefined
-    },
+    // The worker gets a copy over postMessage; so does the slot here.
+    openWithSecret: async (sealed, s, credential) =>
+      slot.openWithSecret(sealed, Uint8Array.from(s), credential),
+    sealWrap: async () => slot.useAuthenticated((unlock) => device.sealPasskeyWrapFromHandoff(unlock)),
+    dropHandoff: async () => slot.drop(),
     putWrap: async (passkeyId, body) => {
       wraps.set(passkeyId, body.wrap)
     },
@@ -91,7 +76,7 @@ function app(page: (publicKey: Uint8Array, secret: Uint8Array) => Uint8Array) {
       wraps.delete(passkeyId)
     },
   }
-  return { device, steps, wraps }
+  return { device, steps, wraps, slot }
 }
 
 test('a passkey turned on from the app adds a new device with that passkey alone', async () => {
@@ -114,6 +99,7 @@ test('a passkey turned on from the app adds a new device with that passkey alone
 
 test('an answer sealed without the hand-off secret, or with another, seals no wrap', async () => {
   const forged = [
+    // A version 1 answer, as /desktop/unlock gives when it joins a device.
     (publicKey: Uint8Array) => sealHandoff(publicKey, credentialId, prf),
     (publicKey: Uint8Array) =>
       sealHandoffWithSecret(publicKey, credentialId, prf, new Uint8Array(randomBytes(32))),
@@ -128,4 +114,23 @@ test('an answer sealed without the hand-off secret, or with another, seals no wr
     )
     assert.equal(wraps.size, 0)
   }
+})
+
+test('the hand-off slot seals only from an answer that carried the secret', () => {
+  const { device, slot } = app(() => new Uint8Array())
+  // A version 1 answer opens for joining, but nothing opened that way seals a wrap.
+  const key = slot.start()
+  slot.open(sealHandoff(key, credentialId, prf))
+  assert.throws(
+    () => slot.useAuthenticated((unlock) => device.sealPasskeyWrapFromHandoff(unlock)),
+    /No passkey was handed/,
+  )
+  // Each key pair opens one answer, and the secret is wiped either way.
+  const again = slot.start()
+  const secret = new Uint8Array(randomBytes(32))
+  const sealed = sealHandoffWithSecret(again, credentialId, prf, secret)
+  const copy = Uint8Array.from(secret)
+  assert.deepEqual(slot.openWithSecret(sealed, copy, credentialId), credentialId)
+  assert.ok(copy.every((b) => b === 0))
+  assert.throws(() => slot.openWithSecret(sealed, Uint8Array.from(secret), credentialId), /No hand-off/)
 })

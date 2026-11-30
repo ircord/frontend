@@ -7,7 +7,7 @@
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { passkeysQuery } from '../../queries/passkeys'
 import { passkeyCancelled } from '../../../shared/webauthn'
-import { PASSKEY_UNLOCK_CANCELLED } from '../../utils/platform'
+import { passkeyUnlockCancelled } from '../../utils/platform'
 import type { components } from '../../../shared/generated/api'
 
 const { t } = useI18n()
@@ -138,14 +138,12 @@ async function usePasskey(signIn = false) {
     if (passkeysSupported()) await e2ee.addWithPasskey(signIn)
     else await e2ee.addWithDesktopPasskey()
   } catch (error) {
-    if (passkeyCancelled(error) || unlockCancelled(error)) return
+    if (passkeyCancelled(error) || passkeyUnlockCancelled(error)) return
     passkeyProblem.value = e2ee.passkeyFailure(error)
   } finally {
     passkeyBusy.value = false
   }
 }
-/** The desktop shell's rejection when the person cancels in the browser or the app. */
-const unlockCancelled = (error: unknown) => error === PASSKEY_UNLOCK_CANCELLED
 
 // ---- Passkeys that add devices ------------------------------------------------------------------
 
@@ -449,7 +447,11 @@ async function startFresh() {
         {{ t('encryption.passkey.browser') }}
       </FieldHint>
       <FieldHint v-if="!passkeys.length && !passkeyList.isPending.value">
-        {{ t('encryption.passkey.noPasskeys') }}
+        {{
+          passkeysSupported()
+            ? t('encryption.passkey.noPasskeys')
+            : t('encryption.passkey.noPasskeysDesktop')
+        }}
       </FieldHint>
       <ul
         v-if="passkeys.length"

@@ -4,6 +4,8 @@ import {
   BROWSER_SIGN_IN_CANCELLED,
   browserSignInFailure,
   createPlatform,
+  PASSKEY_UNLOCK_CANCELLED,
+  passkeyUnlockCancelled,
   type NotificationTarget,
   type PlatformAlert,
 } from './platform'
@@ -83,6 +85,12 @@ test('turning a passkey on is offered only by a desktop shell that reports it', 
     ['cancel_passkey_unlock', undefined],
     ['passkey_unlock', { unlock: 'key' }],
   ])
+})
+
+test('a cancelled passkey unlock or turn-on is told apart from a failure', () => {
+  assert.equal(passkeyUnlockCancelled(PASSKEY_UNLOCK_CANCELLED), true)
+  assert.equal(passkeyUnlockCancelled('The passkey took too long. Try again.'), false)
+  assert.equal(passkeyUnlockCancelled(new Error(PASSKEY_UNLOCK_CANCELLED)), false)
 })
 
 test('a cancelled browser sign-in shows nothing, whichever side cancelled', () => {

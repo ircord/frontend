@@ -2999,9 +2999,16 @@ export const useE2eeStore = defineStore('e2ee', () => {
     try {
       wraps.value = await turnOnFromDesktop(
         {
-          generation: async () => (await apiClient().e2eeOwnDirectory()).identity?.generation,
+          identity: async () => {
+            const identity = (await apiClient().e2eeOwnDirectory()).identity
+            return identity && {
+              generation: identity.generation,
+              identityKey: fromBase64(identity.identityKey),
+            }
+          },
+          deviceIdentityKey: () => info.value.identityKey,
           createHandoff: (id) => apiClient().e2eeCreatePasskeyHandoff(id),
-          notFound: status404,
+          status: (error) => (error instanceof ApiError ? error.status : undefined),
           handoffKey: () => call<Uint8Array>('handoffKey'),
           openPage: async (publicKey, turnOn, rp) => {
             const sealed = await bridge.start(publicKey, turnOn, rp)
@@ -3027,11 +3034,12 @@ export const useE2eeStore = defineStore('e2ee', () => {
       )
     } catch (error) {
       if (!(error instanceof DesktopTurnOnError)) throw error
-      if (error.reason !== 'needsKey' && error.reason !== 'gone') void refreshWraps()
+      if (['checkFailed', 'whichPasskey'].includes(error.reason)) void refreshWraps()
       throw new Error(
         {
           needsKey: t('encryption.passkey.needsKey'),
           gone: t('encryption.passkey.gone'),
+          limit: t('encryption.passkey.limit'),
           notFromPage: t('encryption.passkey.notFromPage'),
           checkFailed: t('encryption.passkey.checkFailed'),
           whichPasskey: t('encryption.passkey.whichPasskey'),

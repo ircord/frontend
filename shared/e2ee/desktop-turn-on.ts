@@ -4,25 +4,37 @@
  * passkeys only through the system browser, whose answer says nothing about who sealed it. So
  * the app first asks the server for a hand-off with a one-time secret, which the browser page
  * gets only for an assertion of the chosen passkey and seals into its answer. The encryption
- * worker opens the answer only with that secret and that passkey's credential ID, and only then
- * seals the identity key under the passkey's secret.
+ * worker opens the answer only with that secret and that passkey's credential ID
+ * (shared/e2ee/handoff-slot.ts), and only then seals the identity key under the passkey's secret.
  *
  * The steps take their effects as arguments, so they are unit tested with a fake bridge, server
- * and worker. The store supplies the real ones (app/stores/e2ee.ts).
+ * and worker, and against the encryption core. The store supplies the real ones
+ * (app/stores/e2ee.ts).
  */
 import { fromBase64, sameBytes, toBase64, toBase64Url } from './codec'
 
 /** Why turning a passkey on from the app failed; the store words each one. */
 export type DesktopTurnOnFailure =
-  /** The server names no identity generation: this device cannot seal a wrap. */
+  /**
+   * The server names no identity, or one that is not this device's: this device cannot seal a
+   * wrap for it. Checked before the browser opens and again after it answered.
+   */
   | 'needsKey'
-  /** 404 from the hand-off route: the passkey was removed, or the server cannot do this. */
+  /**
+   * 404 from the hand-off route, or a hand-off without its secret or credential ID: the passkey
+   * was removed, or the server cannot do this yet.
+   */
   | 'gone'
+  /** 409 from the hand-off route: too many hand-offs in the last five minutes. */
+  | 'limit'
   /** The answer did not open with the hand-off's secret and passkey. */
   | 'notFromPage'
   /** The wraps list could not be read after the upload. The wrap stays. */
   | 'checkFailed'
-  /** The server names another credential for the passkey, or the hand-off is of another one. */
+  /**
+   * The server names another credential for the passkey, or its hand-off is of another passkey,
+   * or its secret is not 32 bytes.
+   */
   | 'whichPasskey'
 
 export class DesktopTurnOnError extends Error {
@@ -37,8 +49,8 @@ export class DesktopTurnOnError extends Error {
 export interface DesktopHandoff {
   id: string
   passkeyId: string
-  /** base64url without padding. */
-  credentialId: string
+  /** base64url without padding. Older servers leave it out. */
+  credentialId?: string
   /** 32 bytes, base64. */
   secret: string
 }
@@ -49,12 +61,14 @@ export interface WrapListLike {
 }
 
 export interface DesktopTurnOnSteps<L extends WrapListLike = WrapListLike> {
-  /** The account's current identity generation, from the server. */
-  generation(): Promise<number | undefined>
+  /** The account's identity as the server publishes it now. */
+  identity(): Promise<{ generation: number; identityKey: Uint8Array } | undefined>
+  /** The identity key this device holds. */
+  deviceIdentityKey(): Uint8Array | undefined
   /** `POST /api/v1/e2ee/passkey-handoffs`. */
   createHandoff(passkeyId: string): Promise<DesktopHandoff>
-  /** Whether a failed server call answered 404. */
-  notFound(error: unknown): boolean
+  /** The HTTP status of a failed server call, when it has one. */
+  status(error: unknown): number | undefined
   /** A one-time key pair in the worker; its public key. */
   handoffKey(): Promise<Uint8Array>
   /**
@@ -80,6 +94,14 @@ export interface DesktopTurnOnSteps<L extends WrapListLike = WrapListLike> {
   deleteWrap(passkeyId: string): Promise<unknown>
 }
 
+/** The server's identity generation, when its identity is this device's. */
+async function ownGeneration(steps: DesktopTurnOnSteps<WrapListLike>) {
+  const [identity, held] = [await steps.identity(), steps.deviceIdentityKey()]
+  if (!identity || !held || !sameBytes(identity.identityKey, held))
+    throw new DesktopTurnOnError('needsKey')
+  return identity.generation
+}
+
 /**
  * Turns `passkeyId` on: creates the hand-off, opens the browser page, opens its answer with the
  * hand-off's secret, seals and uploads the wrap, then checks that the server names the same
@@ -92,18 +114,22 @@ export async function turnOnFromDesktop<L extends WrapListLike>(
   passkeyId: string,
   rpId?: string,
 ): Promise<L> {
-  const generation = await steps.generation()
-  if (!generation) throw new DesktopTurnOnError('needsKey')
+  await ownGeneration(steps)
   let handoff: DesktopHandoff
   try {
     handoff = await steps.createHandoff(passkeyId)
   } catch (error) {
-    if (steps.notFound(error)) throw new DesktopTurnOnError('gone', { cause: error })
+    const status = steps.status(error)
+    if (status === 404) throw new DesktopTurnOnError('gone', { cause: error })
+    if (status === 409) throw new DesktopTurnOnError('limit', { cause: error })
     throw error
   }
+  if (typeof handoff.secret !== 'string' || typeof handoff.credentialId !== 'string')
+    throw new DesktopTurnOnError('gone')
   const secret = fromBase64(handoff.secret)
   const credentialId = fromBase64(handoff.credentialId)
   let wrap: Uint8Array
+  let generation: number
   try {
     if (handoff.passkeyId !== passkeyId || secret.length !== 32 || !credentialId.length)
       throw new DesktopTurnOnError('whichPasskey')
@@ -113,6 +139,8 @@ export async function turnOnFromDesktop<L extends WrapListLike>(
       { handoff: handoff.id, passkey: passkeyId },
       rpId,
     )
+    // The person may have spent minutes at the browser: another device may have started fresh.
+    generation = await ownGeneration(steps)
     let opened: Uint8Array
     try {
       opened = await steps.openWithSecret(fromBase64(sealed), secret, credentialId)
