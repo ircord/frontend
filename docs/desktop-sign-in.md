@@ -1,7 +1,8 @@
 # Desktop sign-in through the browser
 
 This reference defines how a desktop app signs in through the system browser, how it adds
-itself to encrypted chats with a passkey there, and how it sends the person there to add a passkey. The browser can use passkeys for the server's
+itself to encrypted chats with a passkey there, how it confirms with a passkey there in place of
+the password, and how it sends the person there to add a passkey. The browser can use passkeys for the server's
 domain; the desktop apps cannot. The IRCord desktop shell and the GPUI client follow this contract.
 
 ## Contract
@@ -109,6 +110,40 @@ The page needs the session of the app's account. Without one, it shows sign-in f
 The page keeps the secret and the PRF output in memory only. It stores neither and sends the PRF
 output nowhere but into the sealed result.
 
+### Confirming with a passkey from the app
+
+The password change and account deletion take a passkey confirmation in place of the current
+password. A confirmation belongs to the session that made it, so the app cannot use one that the
+browser makes for itself. It starts a confirmation hand-off over its own session instead:
+
+1. Send `POST /api/v1/auth/passkeys/confirmation-handoffs` over the app's own session. Keep `id`
+   from the response. The hand-off expires after 5 minutes. Offer this only when the account has
+   a passkey.
+2. Listen on `127.0.0.1`, as for sign-in.
+3. Open `{server origin}/desktop/confirm?handoff={id}&action={action}&port={port}`. `action`
+   says what the app asks to do: `password` to change the password, or `delete-account` to
+   delete the account.
+4. Accept one `GET /callback`. `confirmed=1` means that the browser completed the hand-off. On
+   `error=cancelled`, stop and show nothing.
+5. Send `POST /api/v1/auth/passkeys/confirmation-handoffs/{id}/collect` over the same session.
+   Use the `confirmation` from the response once, within 5 minutes, as `confirmation` in
+   `POST /api/v1/auth/password` or `DELETE /api/v1/auth/account`.
+
+The page needs the session of the app's account. Without one, it shows sign-in first. It runs
+outside the workspace. It then:
+
+1. Names the signed-in account and what the app asks to do, and waits for
+   **Confirm with a passkey**. For `delete-account` it says that deleting cannot be undone.
+2. Confirms with any of the account's passkeys, as Settings does
+   (`POST /api/v1/auth/passkeys/confirmation`).
+3. Sends that confirmation to `POST /api/v1/auth/passkeys/confirmation-handoffs/{id}/complete`.
+   The server spends it and completes the hand-off once.
+4. Goes to `http://127.0.0.1:{port}/callback?confirmed=1`. **Cancel** goes to
+   `http://127.0.0.1:{port}/callback?error=cancelled`.
+
+The callback carries no secret. The confirmation the app collects is valid only for the session
+that started the hand-off, so a callback from anyone else gives them nothing to use.
+
 ### Adding a passkey from the app
 
 The app cannot create a passkey. To add one, open `{server origin}/?settings=add-passkey` in the
@@ -212,6 +247,18 @@ app cannot turn this on.
   turning it on again.
 - After the upload, the wraps list names another credential for the passkey: the app removes the
   wrap again and says that it could not tell which passkey was used.
+- A confirm page without a valid `handoff`, `port` and `action` says that the link is not
+  complete. It returns nothing.
+- The confirm page's account has no passkeys: the browser is signed in to another account, since
+  the server starts a hand-off only for an account with a passkey. The page says so and offers no
+  **Confirm with a passkey**. So does a server with passkeys turned off.
+- `404` from the complete route: the hand-off expired, was completed, belongs to another account,
+  or was started on this browser's session. The page says to start again from the app.
+- `403` from the complete route: the confirmation expired. The hand-off stays, and the page says
+  to try again.
+- `409` from `POST /api/v1/auth/passkeys/confirmation-handoffs`: the account has no passkey, or 8
+  hand-offs are waiting. `409` from the collect route: the browser has not completed the
+  hand-off yet. `404` from the collect route: it expired or was collected already. Start again.
 - `403` from the start route: the password is wrong or the confirmation expired. The page shows the error.
 - `401` from the exchange: the code expired, was used, or does not match the verifier. Start again.
 - `429` from either route: too many attempts. The start route allows 10 codes for each account in a
@@ -225,7 +272,8 @@ app cannot turn this on.
 ## Source
 
 - [Hand-off pages](../app/components/account/DesktopSignIn.vue) and
-  [the unlock page](../app/components/account/DesktopUnlock.vue)
+  [the unlock page](../app/components/account/DesktopUnlock.vue) and
+  [the confirm page](../app/components/account/DesktopConfirm.vue)
 - [Query checks, code request and callback address](../shared/handoff.ts)
 - [Sealing for the app](../app/utils/e2ee-handoff.ts)
 - [Desktop shell bridge](../app/utils/platform.ts)

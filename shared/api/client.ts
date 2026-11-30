@@ -130,6 +130,13 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
       read(client.POST('/api/v1/auth/passkeys/confirmation/options')),
     confirmPasskey: (body: Schema['PasskeyAssertion']) =>
       read(client.POST('/api/v1/auth/passkeys/confirmation', { body })),
+    completeConfirmHandoff: (id: string, body: Schema['ConfirmHandoffCompletion']) =>
+      empty(
+        client.POST('/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete', {
+          params: { path: { id } },
+          body,
+        }),
+      ),
     startHandoff: (body: Schema['HandoffStart']) =>
       read(client.POST('/api/v1/auth/handoff', { body })),
     completeOnboarding: () => empty(client.POST('/api/v1/auth/onboarding/complete')),

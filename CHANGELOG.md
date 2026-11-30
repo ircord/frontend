@@ -5,6 +5,10 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+### New
+
+- A desktop app that supports it can ask you to confirm with a passkey in your browser, in place of your current password, when you change your password or delete your account there.
+
 ### Improved
 
 - A link can now open Settings straight at Add a passkey, so the desktop apps can send you there.

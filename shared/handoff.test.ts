@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { handoffCallback, handoffRequest, requestHandoffCode, unlockRequest } from './handoff'
+import {
+  confirmRequest,
+  handoffCallback,
+  handoffRequest,
+  requestHandoffCode,
+  unlockRequest,
+} from './handoff'
 
 test('the hand-off page accepts only a well-formed challenge and a loopback port', () => {
   const challenge = 'A'.repeat(42) + '_'
@@ -65,7 +71,41 @@ test('the unlock page turns a passkey on only with both a hand-off ID and a pass
   assert.equal(unlockRequest({ port: '49152', handoff, passkey }), null)
 })
 
+test('the confirm page needs a hand-off ID, a known action and a loopback port', () => {
+  // 24 bytes of base64url: 32 characters with no padding.
+  const handoff = `${'Ab_-'.repeat(8)}`
+  assert.deepEqual(confirmRequest({ handoff, action: 'password', port: '49152' }), {
+    handoff,
+    action: 'password',
+    port: 49152,
+  })
+  assert.deepEqual(confirmRequest({ handoff, action: 'delete-account', port: '49152' }), {
+    handoff,
+    action: 'delete-account',
+    port: 49152,
+  })
+  assert.equal(confirmRequest({ action: 'password', port: '49152' }), null)
+  assert.equal(confirmRequest({ handoff, port: '49152' }), null)
+  assert.equal(confirmRequest({ handoff, action: 'password' }), null)
+  assert.equal(confirmRequest({ handoff, action: 'password', port: '80' }), null)
+  assert.equal(confirmRequest({ handoff, action: 'sign-in', port: '49152' }), null)
+  assert.equal(confirmRequest({ handoff: `${handoff}A`, action: 'password', port: '49152' }), null)
+  assert.equal(
+    confirmRequest({ handoff: `${handoff.slice(1)}=`, action: 'password', port: '49152' }),
+    null,
+  )
+  assert.equal(
+    confirmRequest({ handoff: `${handoff.slice(1)}/`, action: 'password', port: '49152' }),
+    null,
+  )
+  assert.equal(confirmRequest({ handoff: [handoff], action: 'password', port: '49152' }), null)
+})
+
 test('the hand-off page returns to the app on 127.0.0.1 only', () => {
+  assert.equal(
+    handoffCallback(49152, { confirmed: true }),
+    'http://127.0.0.1:49152/callback?confirmed=1',
+  )
   assert.equal(
     handoffCallback(49152, { code: 'a b&c' }),
     'http://127.0.0.1:49152/callback?code=a+b%26c',
