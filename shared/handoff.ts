@@ -62,13 +62,36 @@ export function unlockRequest(query: Record<string, unknown>) {
   }
 }
 
+/** What a desktop app can ask the confirm page to confirm with a passkey. */
+export const confirmActions = ['password', 'delete-account'] as const
+export type ConfirmAction = (typeof confirmActions)[number]
+
+/**
+ * The confirm page's query (/desktop/confirm): the ID of the confirmation hand-off that the app
+ * started over its own session (24 bytes in base64url), what the app wants the confirmation for
+ * (`action`), and its loopback port. The page completes the hand-off with a passkey confirmation
+ * of this browser's session, and the app then collects a confirmation of its own.
+ */
+export function confirmRequest(query: Record<string, unknown>) {
+  const handoff = text(query, 'handoff')
+  const action = text(query, 'action')
+  const port = portOf(query)
+  if (!/^[A-Za-z0-9_-]{32}$/.test(handoff) || Number.isNaN(port)) return null
+  if (!(confirmActions as readonly string[]).includes(action)) return null
+  return { handoff, port, action: action as ConfirmAction }
+}
+
 type CallbackResult =
-  { code: string; unlock?: string } | { unlock: string } | { error: 'cancelled' }
+  | { code: string; unlock?: string }
+  | { unlock: string }
+  | { confirmed: true }
+  | { error: 'cancelled' }
 
 /** Where a hand-off page sends the browser: the desktop app's loopback listener. */
 export function handoffCallback(port: number, result: CallbackResult) {
   const url = new URL(`http://127.0.0.1:${port}/callback`)
   if ('error' in result) url.searchParams.set('error', result.error)
+  else if ('confirmed' in result) url.searchParams.set('confirmed', '1')
   else {
     if ('code' in result) url.searchParams.set('code', result.code)
     if (result.unlock) url.searchParams.set('unlock', result.unlock)

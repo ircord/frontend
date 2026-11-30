@@ -753,6 +753,22 @@
     "continueWithout": "Continue without encrypted chats",
     "warning": "Continue only if you started this from the desktop app on this computer."
   },
+  "desktopConfirm": {
+    "title": "Confirm for the desktop app",
+    "body": {
+      "password": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can change your password.",
+      "delete-account": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can delete your account. Deleting the account cannot be undone."
+    },
+    "action": "Confirm with a passkey",
+    "done": "Confirmed. Return to the desktop app to finish. You can close this tab.",
+    "cancelled": "Cancelled. You can close this tab.",
+    "invalid": "This link is not complete. Start again from the desktop app.",
+    "passkeysOff": "This server has passkeys turned off, so you cannot confirm with one here.",
+    "noPasskeys": "{username} has no passkeys. The desktop app may use another account. In IRCord in this browser, log out of {username} and sign in to the account the app uses. Then start again from the app.",
+    "handoffGone": "This request expired, was used already, or is for another account. Start again from the desktop app.",
+    "actionMismatch": "This link does not match what the desktop app asked for. Start again from the desktop app.",
+    "confirmationExpired": "The passkey check expired. Try again."
+  },
   "desktopUnlock": {
     "title": "Add the desktop app to your encrypted chats",
     "body": "The IRCord desktop app asks for one of your passkeys that can add devices to your encrypted chats. Only the app can read what the passkey gives.",

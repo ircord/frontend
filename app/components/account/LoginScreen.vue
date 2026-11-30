@@ -14,7 +14,9 @@ const $t = t
 const route = useRoute()
 const mode = ref<'signin' | 'signup'>('signup' in route.query ? 'signup' : 'signin')
 // The desktop app's browser sign-in page asks for sign-in here first.
-const forDesktop = route.path === '/desktop/sign-in'
+// Every desktop hand-off page that needs a session; /desktop/unlock asks for one only when it
+// turns a passkey on.
+const forDesktop = route.path.startsWith('/desktop/')
 useViewHistory('authentication-view', mode)
 const username = ref('')
 const password = ref('')
