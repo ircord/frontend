@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import catalog from '../i18n/locales/en.json'
 import {
+  isActionSetting,
   searchSettings,
   settingsDestination,
   settingsHistoryTarget,
@@ -101,6 +102,15 @@ test('history keeps the section of a setting that starts something', () => {
   assert.equal(settingsHistoryTarget('add-emote'), 'emotes')
   assert.equal(settingsHistoryTarget('passkeys'), 'passkeys')
   assert.equal(settingsHistoryTarget('encryption'), 'encryption')
+  assert.equal(settingsHistoryTarget('nonsense'), 'nonsense')
+})
+
+test('only the settings that start something are actions', () => {
+  assert.equal(isActionSetting('add-passkey'), true)
+  assert.equal(isActionSetting('add-emote'), true)
+  assert.equal(isActionSetting('passkeys'), false)
+  assert.equal(isActionSetting('add-network'), false)
+  assert.equal(isActionSetting('account'), false)
 })
 
 test('settings search lists Passkeys only where passkeys work', () => {

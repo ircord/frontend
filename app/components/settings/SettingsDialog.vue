@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import {
-  actionSettings,
+  isActionSetting,
   sectionName,
   searchSettings,
   settingsDestination,
@@ -105,7 +105,9 @@ const searchInput = ref<HTMLInputElement | null>(null)
 
 /** Opens a section or a setting: the one path for direct links and search results. */
 function open(target: string) {
-  const destination = settingsDestination(target, access.value)
+  let destination = settingsDestination(target, access.value)
+  // A link can name a section this device or server leaves out, such as Encryption.
+  if (!listed(destination.section)) destination = { section: 'appearance' }
   tab.value = destination.section
   if (destination.setting) void reveal(destination.setting)
   else content.value?.scrollTo({ top: 0 })
@@ -129,10 +131,16 @@ async function reveal(id: string) {
     await new Promise((resolve) => requestAnimationFrame(resolve))
   }
   if (!row || attempt !== revealing) return
+  const found = row
+  const start = () =>
+    isActionSetting(id) && found.dispatchEvent(new Event('setting-reveal', { bubbles: true }))
+  // A row still hidden (its panel loading) cannot take focus, so its outline would never clear.
+  // An action's own prompt takes focus once it starts.
+  if (!row.getClientRects().length) return void start()
   if (!row.hasAttribute('tabindex')) row.tabIndex = -1
   row.scrollIntoView({ block: 'center', behavior: appearance.reducedMotion ? 'auto' : 'smooth' })
   row.focus({ preventScroll: true })
-  if (actionSettings.has(id)) row.dispatchEvent(new Event('setting-reveal', { bubbles: true }))
+  start()
   row.classList.remove('setting-found')
   void row.offsetWidth // Restart the flash when the same row is found twice.
   row.classList.add('setting-found')

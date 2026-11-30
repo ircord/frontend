@@ -404,7 +404,9 @@ try {
   await shot(bob, '04-refused')
   bobBack.close()
 
-  step('an authenticator without PRF says the passkey cannot add devices, and keeps the hand-off')
+  step(
+    'an authenticator without PRF says the passkey cannot add devices, offers to add a new passkey, and keeps the hand-off',
+  )
   const noPrf = await device('alice-no-prf', { prf: false })
   await noPrf.cdp.send('WebAuthn.addCredential', {
     authenticatorId: noPrf.authenticatorId,

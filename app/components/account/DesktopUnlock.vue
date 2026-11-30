@@ -263,6 +263,7 @@ function cancel() {
           <a
             href="/?settings=add-passkey"
             target="_blank"
+            rel="noopener noreferrer"
             class="text-primary underline [text-underline-offset:2px]"
             data-desktop-add-again
             >{{ $t('encryption.passkey.addAgain') }}</a

@@ -1,7 +1,7 @@
 # Desktop sign-in through the browser
 
-This reference defines how a desktop app signs in through the system browser, and how it adds
-itself to encrypted chats with a passkey there. The browser can use passkeys for the server's
+This reference defines how a desktop app signs in through the system browser, how it adds
+itself to encrypted chats with a passkey there, and how it sends the person there to add a passkey. The browser can use passkeys for the server's
 domain; the desktop apps cannot. The IRCord desktop shell and the GPUI client follow this contract.
 
 ## Contract
@@ -113,13 +113,12 @@ output nowhere but into the sealed result.
 
 The app cannot create a passkey. To add one, open `{server origin}/?settings=add-passkey` in the
 system browser. The page signs the person in first when the browser has no session. It then opens
-Settings → Account → Passkeys and starts **Add a passkey**: the person confirms with the password
+Settings → Account → Passkeys and starts **Add a passkey**. The person confirms with the password
 or a passkey, and the browser creates the new passkey. Read the passkey list again when the app is
 active again.
 
-`?settings=` takes any section or setting ID from
-[the settings index](../shared/settings-index.ts), such as `account` or `encryption`. Where the
-browser cannot use passkeys or the server has them turned off, the link opens Settings → Account.
+`?settings=` also takes a section or setting ID from
+[the settings index](../shared/settings-index.ts), such as `account`.
 
 When the turn-on page gets no secret from the passkey, its error links to this address in a new
 tab. A passkey added before IRCord could use passkeys for encrypted chats may give a secret after
@@ -173,6 +172,11 @@ app cannot turn this on.
 
 ## Failure modes
 
+- `?settings=` names an unknown ID, or a section that this browser or server does not offer:
+  Settings opens Appearance.
+- The browser cannot use passkeys or the server has them turned off: `?settings=add-passkey`
+  opens Settings → Account and starts nothing. So does an account with 20 passkeys.
+- The server policy does not answer within 5 seconds: Settings opens without it, as above.
 - A page without a valid `challenge` and `port` says the link is not complete. It returns nothing.
 - A sign-in page with an `unlock` that is not 32 bytes of base64url says the same.
 - An unlock page without a valid `port` and `unlock` says the same. So does a page with only one

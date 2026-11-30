@@ -592,7 +592,12 @@ const stopLinks = watch(
           query: { ...route.query, irc: undefined, settings: undefined },
         })
       if (link) await ircLinks.open(link)
-      else if (settings) actions.settings(settings)
+      else if (settings) {
+        // Settings decides where a link lands from the server policy (passkeys on or off), so a
+        // policy that answers late must not turn Add a passkey into plain Account.
+        await until(() => auth.registration.status !== 'pending').toBe(true, { timeout: 5000 })
+        actions.settings(settings)
+      }
     } finally {
       handlingLink.value = false
     }
