@@ -5,8 +5,13 @@
  * confirmation belongs to the session that made it, so the app starts a confirmation hand-off
  * over its own session. This page, signed in to the same account, confirms with a passkey as
  * Settings does and spends that confirmation to complete the hand-off. The app then collects a
- * confirmation of its own session. Nothing secret goes into an address.
+ * confirmation of its own session, which the server accepts only for the hand-off's action.
+ *
+ * The server stores that action when the app starts the hand-off. The page reads it before the
+ * passkey prompt and shows it; the `action` in the app's link only has to agree with it.
+ * Nothing secret goes into an address.
  */
+import { useQuery } from '@pinia/colada'
 import { confirmWithPasskey } from '../../utils/passkeys'
 import { confirmRequest, handoffCallback } from '../../../shared/handoff'
 import { passkeyCancelled } from '../../../shared/webauthn'
@@ -17,16 +22,47 @@ const auth = useAuthStore()
 const request = confirmRequest(useRoute().query)
 const state = ref<'ask' | 'working' | 'done' | 'cancelled'>('ask')
 const error = ref('')
-/**
- * The hand-off cannot be completed any more: it expired, was used, or is not this account's.
- * Another try would ask for the passkey only to fail the same way, so only Cancel stays.
- */
-const gone = ref(false)
+/** The complete route answered 404: the hand-off expired, was used, or is not this account's. */
+const completeGone = ref(false)
 const username = computed(() => auth.account?.username ?? '')
 
-const { supported, passkeyList, passkeysOff, loadError, retryLoad } = useDesktopPasskeyGate(
-  () => !!request,
+const {
+  supported,
+  passkeyList,
+  passkeysOff,
+  loadError: gateError,
+  retryLoad: retryGate,
+} = useDesktopPasskeyGate(() => !!request)
+
+/** The hand-off as the server stores it: the action the app started it for. */
+const handoff = useQuery({
+  key: () => ['confirm-handoff', request?.handoff ?? ''],
+  query: () => apiClient().confirmHandoff(request!.handoff),
+  enabled: () => !!request && auth.passkeys,
+  refetchOnWindowFocus: false,
+})
+/** The action to show: the server's, never the link's. */
+const action = computed(() => handoff.data.value?.action)
+/** The read route answered 404: expired, used, another account's, or passkeys are off. */
+const handoffGone = computed(
+  () => handoff.status.value === 'error' && errorStatus(handoff.error.value) === 404,
 )
+/**
+ * The hand-off cannot be completed any more. Another try would ask for the passkey only to fail
+ * the same way, so only Cancel stays.
+ */
+const gone = computed(() => completeGone.value || handoffGone.value)
+/** The app's link names another action than the one the hand-off was started for. */
+const mismatch = computed(() => !!action.value && action.value !== request?.action)
+const loadError = computed(() => {
+  if (gateError.value) return gateError.value
+  if (handoff.status.value !== 'error' || handoffGone.value) return ''
+  return errorText(handoff.error.value, (key) => t(key))
+})
+function retryLoad() {
+  if (gateError.value) retryGate()
+  else void handoff.refetch()
+}
 /**
  * This account has no passkeys. The server starts a hand-off only for an account with one, so
  * this is most likely not the app's account. Decided only from a loaded list, so a slow server
@@ -39,17 +75,19 @@ const ready = computed(
   () =>
     supported &&
     passkeyList.status.value === 'success' &&
+    handoff.status.value === 'success' &&
     !noPasskeys.value &&
     !passkeysOff.value &&
     !loadError.value &&
-    !gone.value,
+    !gone.value &&
+    !mismatch.value,
 )
 
 /** Why the server refused to complete the hand-off with this browser's confirmation. */
 function completeErrorText(e: unknown) {
   const status = errorStatus(e)
   if (status === 404) {
-    gone.value = true
+    completeGone.value = true
     return t('desktopConfirm.handoffGone')
   }
   if (status === 403) return t('desktopConfirm.confirmationExpired')
@@ -91,7 +129,7 @@ function cancel() {
     <div
       class="login-card w-[min(420px,_100%)] grid gap-3.5 [justify-items:center] pt-8 pr-7 pb-7 pl-7 rounded-lg bg-background shadow-popover text-center"
       data-desktop-confirm
-      :data-action="request?.action"
+      :data-action="action"
     >
       <BrandMark class="brand-mark block w-12 h-12 flex-none" />
       <h1 class="text-[22px] font-[700] tracking-[-0.02em]">{{ $t('desktopConfirm.title') }}</h1>
@@ -116,14 +154,14 @@ function cancel() {
         {{ $t('desktopConfirm.cancelled') }}
       </p>
       <template v-else>
-        <!-- An account without passkeys is most likely not the app's, so the page does not say
-             that the app acts on "your account" here. -->
+        <!-- The action comes from the server. An account without passkeys is most likely not the
+             app's, so the page does not say that the app acts on "your account" there. -->
         <p
-          v-if="!noPasskeys"
+          v-if="action && !mismatch && !noPasskeys"
           class="text-[14px] text-muted-foreground leading-[1.55]"
           data-desktop-confirm-body
         >
-          {{ $t(`desktopConfirm.body.${request.action}`, { username }) }}
+          {{ $t(`desktopConfirm.body.${action}`, { username }) }}
         </p>
         <p class="text-[13px] text-muted-foreground leading-[1.55]">
           {{ $t('desktopSignIn.warning') }}
@@ -151,6 +189,22 @@ function cancel() {
         >
           {{ $t('desktopConfirm.noPasskeys', { username }) }}
         </p>
+        <p
+          v-else-if="handoffGone"
+          class="text-[13px] text-destructive leading-[1.55]"
+          role="alert"
+          data-desktop-handoff-gone
+        >
+          {{ $t('desktopConfirm.handoffGone') }}
+        </p>
+        <p
+          v-else-if="mismatch"
+          class="text-[13px] text-destructive leading-[1.55]"
+          role="alert"
+          data-desktop-action-mismatch
+        >
+          {{ $t('desktopConfirm.actionMismatch') }}
+        </p>
         <template v-else-if="loadError">
           <p
             class="text-[13px] text-destructive leading-[1.55]"
@@ -170,7 +224,7 @@ function cancel() {
         <div class="grid gap-2 w-full">
           <UiButton
             class="w-full"
-            :variant="request.action === 'delete-account' ? 'destructive' : undefined"
+            :variant="action === 'delete-account' ? 'destructive' : undefined"
             :disabled="state === 'working' || !ready"
             data-desktop-confirm-action
             @click="confirm"

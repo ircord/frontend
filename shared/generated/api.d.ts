@@ -694,7 +694,7 @@ export interface paths {
         post?: never;
         /**
          * Delete your account
-         * @description Requires the account's current password, or a passkey confirmation in its place. 403 means the password is wrong or the confirmation expired.
+         * @description Requires the account's current password, or a passkey confirmation in its place. 403 means the password is wrong, or the confirmation expired or was collected from a browser for another action.
          */
         delete: operations["delete-account"];
         options?: never;
@@ -767,7 +767,7 @@ export interface paths {
         put?: never;
         /**
          * Sign a desktop app in from this browser
-         * @description Issues a one-time code for the desktop app that opened this page. Needs the current password or a passkey confirmation, unless this browser signed in within the last five minutes. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in. 403 means the password is wrong or the confirmation expired; 422 means no proof was given.
+         * @description Issues a one-time code for the desktop app that opened this page. Needs the current password or a passkey confirmation, unless this browser signed in within the last five minutes. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in. 403 means the password is wrong, or the confirmation expired or was collected from a browser by a desktop app; 422 means no proof was given.
          */
         post: operations["start-desktop-handoff"];
         delete?: never;
@@ -877,7 +877,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm with a passkey
-         * @description Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, changing the password or deleting the account.
+         * @description Returns a confirmation that stands in for the current password once, within five minutes, on this session, on every route that takes a confirmation in place of the password: adding a passkey, signing a desktop app in, completing a desktop app's confirmation hand-off, changing the password and deleting the account.
          */
         post: operations["confirm-passkey"];
         delete?: never;
@@ -897,9 +897,29 @@ export interface paths {
         put?: never;
         /**
          * Ask a browser to confirm with a passkey
-         * @description For a desktop app that can't use passkeys itself. Starts a hand-off on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting.
+         * @description For a desktop app that can't use passkeys itself. Starts a hand-off for one action on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, reads the action, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own that works only for that action. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting; 422 means the action is missing or unknown; 429 means too many passkey requests.
          */
         post: operations["start-passkey-confirmation-handoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkeys/confirmation-handoffs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a desktop app's passkey confirmation request
+         * @description For the browser page, on any session of the same account: returns the action the app named when it started the hand-off, so the page shows it before the passkey prompt and refuses a link that names another. 404 means the hand-off expired, was already completed or collected, belongs to another account, or passkeys are turned off.
+         */
+        get: operations["get-passkey-confirmation-handoff"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -917,7 +937,7 @@ export interface paths {
         put?: never;
         /**
          * Collect a passkey confirmation from the browser
-         * @description On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, for example when changing the password or deleting the account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off.
+         * @description On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, only for the hand-off's action: POST /api/v1/auth/password for password, DELETE /api/v1/auth/account for delete-account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off.
          */
         post: operations["collect-passkey-confirmation-handoff"];
         delete?: never;
@@ -937,7 +957,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm with a passkey for a desktop app
-         * @description Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off.
+         * @description Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account, and returns the action the app named. A hand-off is completed once. 403 means the confirmation expired, belongs to another session or was collected from a hand-off, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off.
          */
         post: operations["complete-passkey-confirmation-handoff"];
         delete?: never;
@@ -977,7 +997,7 @@ export interface paths {
         put?: never;
         /**
          * Start adding a passkey
-         * @description Needs the current password or a passkey confirmation. Returns WebAuthn creation options for navigator.credentials.create; authenticators that already hold one of the account's passkeys are excluded. 403 means the password is wrong or the confirmation expired.
+         * @description Needs the current password or a passkey confirmation. Returns WebAuthn creation options for navigator.credentials.create; authenticators that already hold one of the account's passkeys are excluded. 403 means the password is wrong, or the confirmation expired or was collected from a browser by a desktop app.
          */
         post: operations["passkey-registration-options"];
         delete?: never;
@@ -1059,6 +1079,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Change your password
+         * @description Requires the account's current password, or a passkey confirmation in its place. Signs out the account's other sessions. 403 means the password is wrong, or the confirmation expired or was collected from a browser for another action; 422 means the new password isn't accepted or no proof was given.
+         */
         post: operations["change-password"];
         delete?: never;
         options?: never;
@@ -3442,7 +3466,7 @@ export interface components {
              * @example https://example.com/schemas/AccountDeletion.json
              */
             readonly $schema?: string;
-            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password. */
+            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the delete-account action, in place of the password. */
             confirmation?: string;
             /** @description The current password. Needed unless confirmation is given. */
             password?: string;
@@ -4045,6 +4069,19 @@ export interface components {
             /** @description Give this to the browser page. It completes the hand-off only for the same account, and only this session can collect the result. */
             id: string;
         };
+        ConfirmHandoffCompleted: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConfirmHandoffCompleted.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description The action the app named when it started the hand-off. The app's confirmation works only for this action.
+             * @enum {string}
+             */
+            action: "password" | "delete-account";
+        };
         ConfirmHandoffCompletion: {
             /**
              * Format: uri
@@ -4054,6 +4091,37 @@ export interface components {
             readonly $schema?: string;
             /** @description A confirmation from POST /api/v1/auth/passkeys/confirmation, made on this session. It is spent. */
             confirmation: string;
+        };
+        ConfirmHandoffStart: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConfirmHandoffStart.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description password: the confirmation can only change the password. delete-account: it can only delete the account. The browser page reads this action from the server and shows it before the passkey prompt.
+             * @enum {string}
+             */
+            action: "password" | "delete-account";
+        };
+        ConfirmHandoffView: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConfirmHandoffView.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description The action the app named when it started the hand-off. Show this, not the action in the app's link.
+             * @enum {string}
+             */
+            action: "password" | "delete-account";
+            /**
+             * Format: date-time
+             * @description After this the hand-off can no longer be completed.
+             */
+            expiresAt: string;
         };
         ConnectionInfo: {
             /**
@@ -5577,7 +5645,7 @@ export interface components {
             readonly $schema?: string;
             /** @description The desktop app's challenge: the SHA-256 of its secret, base64url-encoded without padding. */
             challenge: string;
-            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password. */
+            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password. */
             confirmation?: string;
             /** @description The account's current password. Needed unless confirmation is given or this browser signed in within the last five minutes. */
             password?: string;
@@ -6946,7 +7014,7 @@ export interface components {
              * @example https://example.com/schemas/PasskeyProof.json
              */
             readonly $schema?: string;
-            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password. */
+            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password. */
             confirmation?: string;
             /** @description The account's current password. */
             password?: string;
@@ -6980,7 +7048,7 @@ export interface components {
              * @example https://example.com/schemas/PasswordChange.json
              */
             readonly $schema?: string;
-            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the current password. */
+            /** @description A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the password action, in place of the current password. */
             confirmation?: string;
             /** @description The current password. Needed unless confirmation is given. */
             current?: string;
@@ -15169,7 +15237,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmHandoffStart"];
+            };
+        };
         responses: {
             /** @description Created */
             201: {
@@ -15178,6 +15250,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfirmHandoff"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-passkey-confirmation-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmHandoffView"];
                 };
             };
             /** @description Request failed; see the problem detail. */
@@ -15435,12 +15637,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description No Content */
-            204: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ConfirmHandoffCompleted"];
+                };
             };
             /** @description Request failed; see the problem detail. */
             400: {

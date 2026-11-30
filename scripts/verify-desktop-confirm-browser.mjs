@@ -3,17 +3,21 @@
 // hand-off over its own session, opens /desktop/confirm with the hand-off's ID, waits on its
 // loopback listener, and collects a confirmation of its own session.
 //
+// The app starts each hand-off for one action, `password` or `delete-account`.
+//
 // 1. Without a session, the page shows sign-in for the desktop app first. A link that is not
 //    complete says so.
-// 2. The page says what the app asks to do. Cancel returns error=cancelled to the app. With
-//    passkeys off, a failed passkey list, or a browser without passkeys, it offers no Confirm.
+// 2. The page shows the action the server stored for the hand-off. A link naming another action
+//    is refused before any prompt. Cancel returns error=cancelled to the app. With passkeys
+//    off, a failed passkey list, or a browser without passkeys, it offers no Confirm.
 // 3. A 404 from the passkey step is not taken for a lost hand-off. A confirmation the server
 //    refuses (403) says to try again, and the hand-off stays. Then the passkey confirms: the app
 //    gets confirmed=1, collects a confirmation, and changes the password with it. A second
 //    collect, a second complete and a replayed confirmation are refused.
 // 4. An account without passkeys says that the app may use another account. Another account
-//    with a passkey of its own is refused the hand-off, and then only Cancel is offered.
-// 5. The app deletes the account with a collected confirmation.
+//    with a passkey of its own is refused the hand-off before any prompt, with only Cancel.
+// 5. A confirmation collected for the password does not delete the account. One collected for
+//    deleting it does.
 //
 // Needs a backend with passkeys on, whose public URL is this page's origin on localhost or HTTPS,
 // and this frontend in front of it:
@@ -147,9 +151,10 @@ async function addPasskey(d, name) {
 
 const origin = { Origin: new URL(url).origin }
 /** The desktop app: its own session starts a hand-off. */
-async function startHandoff(app) {
+async function startHandoff(app, action) {
   const r = await app.request.post(`${url}/api/v1/auth/passkeys/confirmation-handoffs`, {
     headers: origin,
+    data: { action },
   })
   assert(r.ok(), `the app could not start a hand-off: ${r.status()} ${await r.text()}`)
   return r.json()
@@ -181,7 +186,7 @@ try {
   step('without a session, the page shows sign-in first; an incomplete link says so')
   const outsider = await browser.newContext({ serviceWorkers: 'block' })
   const signedOut = await outsider.newPage()
-  const early = await startHandoff(app)
+  const early = await startHandoff(app, 'password')
   await signedOut.goto(confirmUrl(1024, early.id, 'password'))
   await signedOut.getByRole('button', { name: 'Sign in with a passkey' }).waitFor()
   await signedOut.getByText('Sign in here to continue to the IRCord desktop app.').waitFor()
@@ -211,6 +216,27 @@ try {
   await alice.page.getByRole('button', { name: 'Cancel' }).click()
   const cancelled = await cancelBack.query
   assert(cancelled.error === 'cancelled', `Cancel returned ${JSON.stringify(cancelled)}`)
+
+  step('a link naming another action than the hand-off’s is refused before any prompt')
+  let prompted = 0
+  const countPrompt = (route) => {
+    prompted++
+    return route.continue()
+  }
+  await alice.page.route('**/api/v1/auth/passkeys/confirmation/options', countPrompt)
+  await alice.page.goto(confirmUrl(1024, early.id, 'delete-account'))
+  await alice.page.getByText('This link does not match what the desktop app asked for.').waitFor()
+  assert(
+    (await alice.page.locator('[data-desktop-confirm-body]').count()) === 0,
+    'a mismatched link still names an action',
+  )
+  assert(
+    await alice.page.getByRole('button', { name: 'Confirm with a passkey' }).isDisabled(),
+    'a mismatched link offers Confirm',
+  )
+  assert(prompted === 0, 'a mismatched link asked for the passkey')
+  await alice.page.unroute('**/api/v1/auth/passkeys/confirmation/options', countPrompt)
+  await shot(alice, '01b-mismatch')
 
   step('passkeys off, a failed passkey list, and a browser without passkeys offer no Confirm')
   const confirmButton = (page) => page.getByRole('button', { name: 'Confirm with a passkey' })
@@ -257,7 +283,7 @@ try {
   await noWebAuthn.close()
 
   step('before the browser confirms, collect answers 409')
-  const handoff = await startHandoff(app)
+  const handoff = await startHandoff(app, 'password')
   const pending = await collect(app, handoff.id)
   assert(pending.status() === 409, `collect before completing answered ${pending.status()}`)
 
@@ -318,7 +344,7 @@ try {
   assert(!replay.ok(), 'the collected confirmation worked twice')
 
   step('an account without passkeys says that the app may use another account')
-  const forBob = await startHandoff(app)
+  const forBob = await startHandoff(app, 'delete-account')
   const bobBack = await loopback()
   await bob.page.goto(confirmUrl(bobBack.port, forBob.id, 'delete-account'))
   await bob.page.locator('[data-desktop-other-account]').waitFor()
@@ -332,24 +358,52 @@ try {
   )
   await shot(bob, '03-no-passkeys')
 
-  step('another account with a passkey of its own is refused the hand-off')
+  step('another account with a passkey of its own is refused the hand-off before any prompt')
   await addPasskey(bob, 'Bob’s key')
   await bob.page.goto(confirmUrl(bobBack.port, forBob.id, 'delete-account'))
-  await bob.page.getByRole('button', { name: 'Confirm with a passkey' }).click()
-  await bob.page
-    .getByText(/This request expired, was used already, or is for another account/)
-    .waitFor()
+  await bob.page.locator('[data-desktop-handoff-gone]').waitFor()
+  assert(
+    (await bob.page.locator('[data-desktop-confirm-body]').count()) === 0,
+    'another account is told what the app asks to do',
+  )
   assert(
     await bob.page.getByRole('button', { name: 'Confirm with a passkey' }).isDisabled(),
-    'Confirm is still offered after the hand-off was refused',
+    'Confirm is offered for another account’s hand-off',
   )
+  // Sent anyway, the server refuses bob's confirmation for alice's hand-off.
+  const bobTry = await bob.page.evaluate(async (id) => {
+    const r = await fetch(`/api/v1/auth/passkeys/confirmation-handoffs/${id}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmation: 'any' }),
+    })
+    return r.status
+  }, forBob.id)
+  assert(bobTry === 404, `bob's complete answered ${bobTry}`)
   assert(await bob.page.getByRole('button', { name: 'Cancel' }).isEnabled(), 'Cancel is gone')
   await shot(bob, '04-other-account')
   bobBack.close()
 
-  step('the app deletes the account with a collected confirmation')
+  step('a confirmation collected for the password does not delete the account')
   // The password change may have signed the browser out; sign it in again.
   await signIn(alice.context, users.alice, newPassword)
+  const forPassword = await startHandoff(app, 'password')
+  const passwordBack = await loopback()
+  await alice.page.goto(confirmUrl(passwordBack.port, forPassword.id, 'password'))
+  await alice.page.getByRole('button', { name: 'Confirm with a passkey' }).click()
+  assert((await passwordBack.query).confirmed === '1', 'the confirmation did not call back')
+  const passwordOnly = await collect(app, forPassword.id)
+  assert(passwordOnly.ok(), `collect answered ${passwordOnly.status()}`)
+  const wrongRoute = await app.request.delete(`${url}/api/v1/auth/account`, {
+    headers: origin,
+    data: { confirmation: (await passwordOnly.json()).confirmation },
+  })
+  assert(
+    wrongRoute.status() === 403,
+    `a password confirmation deleting answered ${wrongRoute.status()}`,
+  )
+
+  step('the app deletes the account with a confirmation collected for that')
   const deleteBack = await loopback()
   await alice.page.goto(confirmUrl(deleteBack.port, forBob.id, 'delete-account'))
   await alice.page

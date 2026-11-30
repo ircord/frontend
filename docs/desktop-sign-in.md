@@ -116,33 +116,38 @@ The password change and account deletion take a passkey confirmation in place of
 password. A confirmation belongs to the session that made it, so the app cannot use one that the
 browser makes for itself. It starts a confirmation hand-off over its own session instead:
 
-1. Send `POST /api/v1/auth/passkeys/confirmation-handoffs` over the app's own session. Keep `id`
-   from the response. The hand-off expires after 5 minutes. Offer this only when the account has
-   a passkey.
+1. Send `POST /api/v1/auth/passkeys/confirmation-handoffs` with `{ "action": … }` over the app's
+   own session. `action` is `password` to change the password, or `delete-account` to delete
+   the account. Keep `id` from the response. The hand-off expires after 5 minutes. Offer this
+   only when the account has a passkey.
 2. Listen on `127.0.0.1`, as for sign-in.
-3. Open `{server origin}/desktop/confirm?handoff={id}&action={action}&port={port}`. `action`
-   says what the app asks to do: `password` to change the password, or `delete-account` to
-   delete the account.
+3. Open `{server origin}/desktop/confirm?handoff={id}&action={action}&port={port}`, with the same
+   `action`.
 4. Accept one `GET /callback`. `confirmed=1` means that the browser completed the hand-off. On
    `error=cancelled`, stop and show nothing.
 5. Send `POST /api/v1/auth/passkeys/confirmation-handoffs/{id}/collect` over the same session.
-   Use the `confirmation` from the response once, within 5 minutes, as `confirmation` in
-   `POST /api/v1/auth/password` or `DELETE /api/v1/auth/account`.
+   Use the `confirmation` from the response once, within 5 minutes, on the action's route:
+   `POST /api/v1/auth/password` for `password`, `DELETE /api/v1/auth/account` for
+   `delete-account`. The server refuses it on every other route with `403`, and spends it.
 
 The page needs the session of the app's account. Without one, it shows sign-in first. It runs
 outside the workspace. It then:
 
-1. Names the signed-in account and what the app asks to do, and waits for
-   **Confirm with a passkey**. For `delete-account` it says that deleting cannot be undone.
-2. Confirms with any of the account's passkeys, as Settings does
+1. Reads the hand-off with `GET /api/v1/auth/passkeys/confirmation-handoffs/{id}`. The answer
+   holds the action that the app started it for.
+2. Names the signed-in account and that action, and waits for **Confirm with a passkey**. For
+   `delete-account` it says that deleting cannot be undone. The page shows the server's action,
+   never the link's. A link whose `action` differs is refused before any prompt.
+3. Confirms with any of the account's passkeys, as Settings does
    (`POST /api/v1/auth/passkeys/confirmation`).
-3. Sends that confirmation to `POST /api/v1/auth/passkeys/confirmation-handoffs/{id}/complete`.
+4. Sends that confirmation to `POST /api/v1/auth/passkeys/confirmation-handoffs/{id}/complete`.
    The server spends it and completes the hand-off once.
-4. Goes to `http://127.0.0.1:{port}/callback?confirmed=1`. **Cancel** goes to
+5. Goes to `http://127.0.0.1:{port}/callback?confirmed=1`. **Cancel** goes to
    `http://127.0.0.1:{port}/callback?error=cancelled`.
 
 The callback carries no secret. The confirmation the app collects is valid only for the session
-that started the hand-off. A callback from anyone else gives them nothing to use.
+that started the hand-off, and only for its action. A callback from anyone else gives them nothing
+to use.
 
 ### Adding a passkey from the app
 
@@ -253,6 +258,11 @@ app cannot turn this on.
   or the account's last passkey was removed after the app started. The page says that the app may
   use another account, and offers no **Confirm with a passkey**. A server with passkeys turned off
   also gets no **Confirm with a passkey**.
+- `404` from the read route: the hand-off expired, was completed, belongs to another account, or
+  the server has passkeys turned off. The confirm page says to start again from the app, and
+  offers only **Cancel**. It shows no action.
+- The link's `action` differs from the hand-off's: the confirm page says that the link does not
+  match what the app asked for, shows no action, and offers only **Cancel**.
 - After a `404` from the complete route, the confirm page offers only **Cancel**.
 - `404` from the complete route: the hand-off expired, was completed, belongs to another account,
   or was started on this browser's session. The page says to start again from the app.
@@ -261,6 +271,9 @@ app cannot turn this on.
 - `409` from `POST /api/v1/auth/passkeys/confirmation-handoffs`: the account has no passkey, or 8
   hand-offs are waiting. `409` from the collect route: the browser has not completed the
   hand-off yet. `404` from the collect route: it expired or was collected already. Start again.
+- `422` from `POST /api/v1/auth/passkeys/confirmation-handoffs`: the action is missing or unknown.
+- `403` from the password or account route with a collected confirmation: it was collected for
+  the other action. It is spent; start again from the app.
 - `403` from the start route: the password is wrong or the confirmation expired. The page shows the error.
 - `401` from the exchange: the code expired, was used, or does not match the verifier. Start again.
 - `429` from either route: too many attempts. The start route allows 10 codes for each account in a

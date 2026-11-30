@@ -766,6 +766,7 @@
     "passkeysOff": "This server has passkeys turned off, so you cannot confirm with one here.",
     "noPasskeys": "{username} has no passkeys. The desktop app may use another account. In IRCord in this browser, log out of {username} and sign in to the account the app uses. Then start again from the app.",
     "handoffGone": "This request expired, was used already, or is for another account. Start again from the desktop app.",
+    "actionMismatch": "This link does not match what the desktop app asked for. Start again from the desktop app.",
     "confirmationExpired": "The passkey check expired. Try again."
   },
   "desktopUnlock": {
