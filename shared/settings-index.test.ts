@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import catalog from '../i18n/locales/en.json'
 import {
+  isActionSetting,
   searchSettings,
   settingsDestination,
+  settingsHistoryTarget,
   type SettingsAccess,
   type SettingsMessages,
 } from './settings-index'
@@ -83,6 +85,32 @@ test('the speech service settings open the voice source selector while the voice
     })
     assert.deepEqual(settingsDestination(id, access), { section: 'notifications', setting: id })
   }
+})
+
+test('the Add a passkey link opens Account, at the add button where passkeys work', () => {
+  assert.deepEqual(settingsDestination('add-passkey', access), {
+    section: 'account',
+    setting: 'add-passkey',
+  })
+  assert.deepEqual(settingsDestination('add-passkey', { ...access, passkeys: false }), {
+    section: 'account',
+  })
+})
+
+test('history keeps the section of a setting that starts something', () => {
+  assert.equal(settingsHistoryTarget('add-passkey'), 'account')
+  assert.equal(settingsHistoryTarget('add-emote'), 'emotes')
+  assert.equal(settingsHistoryTarget('passkeys'), 'passkeys')
+  assert.equal(settingsHistoryTarget('encryption'), 'encryption')
+  assert.equal(settingsHistoryTarget('nonsense'), 'nonsense')
+})
+
+test('only the settings that start something are actions', () => {
+  assert.equal(isActionSetting('add-passkey'), true)
+  assert.equal(isActionSetting('add-emote'), true)
+  assert.equal(isActionSetting('passkeys'), false)
+  assert.equal(isActionSetting('add-network'), false)
+  assert.equal(isActionSetting('account'), false)
 })
 
 test('settings search lists Passkeys only where passkeys work', () => {

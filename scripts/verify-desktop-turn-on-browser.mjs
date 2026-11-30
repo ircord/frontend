@@ -13,8 +13,8 @@
 //    passkey it chose.
 // 4. Another account’s browser sees that the passkey is not its own, and the server refuses it
 //    the hand-off even with a passkey of its own.
-// 5. An authenticator without PRF says that the passkey cannot add devices, and leaves the
-//    hand-off in place.
+// 5. An authenticator without PRF says that the passkey cannot add devices, offers to add a new
+//    passkey, and leaves the hand-off in place.
 //
 // Needs a backend with encryption and passkeys on (IRCORD_E2EE=experimental), whose public URL
 // is this page's origin on localhost or HTTPS, and this frontend in front of it:
@@ -404,7 +404,9 @@ try {
   await shot(bob, '04-refused')
   bobBack.close()
 
-  step('an authenticator without PRF says the passkey cannot add devices, and keeps the hand-off')
+  step(
+    'an authenticator without PRF says the passkey cannot add devices, offers to add a new passkey, and keeps the hand-off',
+  )
   const noPrf = await device('alice-no-prf', { prf: false })
   await noPrf.cdp.send('WebAuthn.addCredential', {
     authenticatorId: noPrf.authenticatorId,
@@ -415,6 +417,14 @@ try {
   await noPrf.page.goto(turnOnUrl(noPrfBack.port, new core.E2eeHandoffKey(), forBob.id, laptop))
   await noPrf.page.getByRole('button', { name: 'Turn on' }).click()
   await noPrf.page.getByText('This passkey cannot add devices to encrypted chats.').waitFor()
+  await noPrf.page.getByText(/A passkey added before .* may need adding again\./).waitFor()
+  // A new passkey may give a secret, so the error offers Add a passkey, in a new tab.
+  const addAgain = noPrf.page.getByRole('link', { name: 'Add a new passkey' })
+  assert(
+    (await addAgain.getAttribute('href')) === '/?settings=add-passkey' &&
+      (await addAgain.getAttribute('target')) === '_blank',
+    'the error does not offer Add a passkey in a new tab',
+  )
   await shot(noPrf, '05-no-prf')
   const kept = await noPrf.page.evaluate(
     (id) =>

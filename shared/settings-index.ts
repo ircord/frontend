@@ -128,6 +128,11 @@ export interface SettingEntry {
   requires?: Requirement
   fallback?: string
   nativeSection?: SettingsSectionId
+  /**
+   * Opening it starts something (an upload, a passkey): its row gets a `setting-reveal` event.
+   * History keeps only its section, so going back or reloading never starts it again.
+   */
+  action?: true
 }
 
 /** Catalog access for the index: the active locale's text, read at search time. */
@@ -261,12 +266,14 @@ export const settingsIndex: readonly SettingEntry[] = [
   },
 
   // Emotes
-  { id: 'add-emote', section: 'emotes', requires: 'emoteAdd' },
+  { id: 'add-emote', section: 'emotes', requires: 'emoteAdd', action: true },
   { id: 'server-emotes', section: 'emotes' },
 
   // Account
   { id: 'password', section: 'account' },
   { id: 'passkeys', section: 'account', requires: 'passkeys' },
+  // Opening it starts adding a passkey: the link the desktop apps open is /?settings=add-passkey.
+  { id: 'add-passkey', section: 'account', requires: 'passkeys', action: true },
   { id: 'log-out', section: 'account' },
   { id: 'delete-account', section: 'account' },
   { id: 'device-sessions', section: 'account' },
@@ -277,6 +284,15 @@ export const settingsIndex: readonly SettingEntry[] = [
 ]
 
 const byId = new Map(settingsIndex.map((entry) => [entry.id, entry]))
+
+/** Whether opening this setting starts something (`action` in the index). */
+export const isActionSetting = (id: string) => byId.get(id)?.action === true
+
+/** What history keeps of a Settings destination: an action setting's section instead of it. */
+export const settingsHistoryTarget = (target: string) => {
+  const entry = byId.get(target)
+  return entry?.action ? entry.section : target
+}
 
 /** The entry with this id, if there is one. */
 export const settingEntry = (id: string) => byId.get(id)

@@ -33,6 +33,11 @@ const request = unlockRequest(useRoute().query)
 const turnOn = request?.turnOn
 const state = ref<'ask' | 'working' | 'done' | 'cancelled'>('ask')
 const error = ref('')
+/**
+ * Turning on failed because the passkey gave no output for encrypted chats. A new passkey may
+ * give one, so the error links to Add a passkey in a new tab; this page keeps the app's request.
+ */
+const addAgain = ref(false)
 const supported =
   typeof window !== 'undefined' &&
   typeof window.PublicKeyCredential === 'function' &&
@@ -96,6 +101,7 @@ function turnOnErrorText(e: unknown) {
 async function unlock() {
   if (!request) return
   error.value = ''
+  addAgain.value = false
   state.value = 'working'
   try {
     let sealed: string
@@ -110,8 +116,10 @@ async function unlock() {
   } catch (e) {
     state.value = 'ask'
     if (passkeyCancelled(e)) return
-    if (turnOn) error.value = turnOnErrorText(e)
-    else
+    if (turnOn) {
+      error.value = turnOnErrorText(e)
+      addAgain.value = e instanceof NoPasskeySecret
+    } else
       error.value =
         e instanceof NoPasskeySecret
           ? t('encryption.passkey.noResultHere')
@@ -251,6 +259,16 @@ function cancel() {
         role="alert"
       >
         {{ error }}
+        <template v-if="addAgain">
+          <a
+            href="/?settings=add-passkey"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-primary underline [text-underline-offset:2px]"
+            data-desktop-add-again
+            >{{ $t('encryption.passkey.addAgain') }}</a
+          >.
+        </template>
       </UiAlert>
     </div>
   </main>

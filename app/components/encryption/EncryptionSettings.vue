@@ -8,6 +8,7 @@ import { useQuery, useQueryCache } from '@pinia/colada'
 import { passkeysQuery } from '../../queries/passkeys'
 import { passkeyCancelled } from '../../../shared/webauthn'
 import { passkeyUnlockCancelled } from '../../utils/platform'
+import { NoPasskeySecret } from '../../utils/passkeys'
 import type { components } from '../../../shared/generated/api'
 
 const { t } = useI18n()
@@ -157,6 +158,8 @@ const switchingName = ref('')
 const switching = ref(false)
 const switchNotice = ref('')
 const switchProblem = ref('')
+/** The passkey gave no output for encrypted chats: a new passkey may, so the problem offers one. */
+const switchAddAgain = ref(false)
 const showOffer = computed(
   () => e2ee.passkeyOffer && passkeys.value.length > 0 && !passkeys.value.some((p) => p.encryption),
 )
@@ -165,10 +168,12 @@ async function setPasskey(passkey: Passkey, on: boolean) {
   switchingName.value = passkey.name
   switchNotice.value = ''
   switchProblem.value = ''
+  switchAddAgain.value = false
   try {
     switchNotice.value = on ? await turnOn(passkey) : await turnOff(passkey)
   } catch (error) {
     switchProblem.value = error instanceof Error ? error.message : String(error)
+    switchAddAgain.value = error instanceof Error && error.cause instanceof NoPasskeySecret
   } finally {
     switching.value = false
     switchingName.value = ''
@@ -521,6 +526,13 @@ async function startFresh() {
         data-encryption-passkey-problem
       >
         {{ switchProblem }}
+        <template v-if="switchAddAgain">
+          <SettingLink
+            to="add-passkey"
+            data-encryption-passkey-add-again
+            >{{ t('encryption.passkey.addAgain') }}</SettingLink
+          >.
+        </template>
       </UiAlert>
     </SettingGroup>
 

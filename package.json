@@ -24,6 +24,7 @@
     "test:passkey-encryption": "bun scripts/verify-passkey-encryption-browser.mjs",
     "test:desktop-turn-on": "bun scripts/verify-desktop-turn-on-browser.mjs",
     "test:desktop-turn-on-settings": "bun scripts/verify-desktop-turn-on-settings-browser.mjs",
+    "test:settings-link": "bun scripts/verify-settings-link-browser.mjs",
     "test:local-speech": "bun test ./shared/local-speech.test.ts && bun scripts/verify-local-speech-browser.mjs",
     "vendor:local-speech": "bun scripts/vendor-local-speech.mjs",
     "ui:open": "playwright open",
