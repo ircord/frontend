@@ -1550,6 +1550,10 @@
         "keywords": ["new network", "add server", "join server", "connect"],
         "label": "Add a network"
       },
+      "add-passkey": {
+        "keywords": ["new passkey", "webauthn", "fingerprint", "face", "security key"],
+        "label": "Add a passkey"
+      },
       "animate-media": {
         "description": "Custom emoji and GIFs in the pickers.",
         "group": "Animation",

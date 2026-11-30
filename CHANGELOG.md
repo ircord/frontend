@@ -5,6 +5,11 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+### Improved
+
+- A link can now open Settings straight at Add a passkey, so the desktop apps can send you there.
+- When a passkey cannot add devices to encrypted chats, the message now says that a passkey added before this feature may need adding again, and offers to add a new one.
+
 ## v0.15.1 — 2026-11-30
 
 ### New

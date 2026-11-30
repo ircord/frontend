@@ -109,6 +109,22 @@ The page needs the session of the app's account. Without one, it shows sign-in f
 The page keeps the secret and the PRF output in memory only. It stores neither and sends the PRF
 output nowhere but into the sealed result.
 
+### Adding a passkey from the app
+
+The app cannot create a passkey. To add one, open `{server origin}/?settings=add-passkey` in the
+system browser. The page signs the person in first when the browser has no session. It then opens
+Settings → Account → Passkeys and starts **Add a passkey**: the person confirms with the password
+or a passkey, and the browser creates the new passkey. Read the passkey list again when the app is
+active again.
+
+`?settings=` takes any section or setting ID from
+[the settings index](../shared/settings-index.ts), such as `account` or `encryption`. Where the
+browser cannot use passkeys or the server has them turned off, the link opens Settings → Account.
+
+When the turn-on page gets no secret from the passkey, its error links to this address in a new
+tab. A passkey added before IRCord could use passkeys for encrypted chats may give a secret after
+the person adds it again.
+
 ### Desktop shell bridge
 
 The desktop shell's native side runs the steps above. Its web code uses this bridge:
@@ -175,7 +191,7 @@ app cannot turn this on.
 - A challenge that does not name exactly one passkey, or a secret that is not 32 bytes: the page
   sends nothing more, seals nothing, and says to start again from the app.
 - The passkey gives no secret on the turn-on page: the page says that the passkey cannot add
-  devices. It sends nothing, and the hand-off stays.
+  devices and links to **Add a new passkey**. It sends nothing, and the hand-off stays.
 - `404` from `POST /api/v1/e2ee/passkey-handoffs`: the passkey was removed, or the server has
   encryption or passkeys turned off, or it has no hand-off routes. Settings says so. A hand-off
   without `secret` or `credentialId` comes from an older server, and Settings says the same.

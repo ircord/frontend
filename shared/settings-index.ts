@@ -267,6 +267,8 @@ export const settingsIndex: readonly SettingEntry[] = [
   // Account
   { id: 'password', section: 'account' },
   { id: 'passkeys', section: 'account', requires: 'passkeys' },
+  // Opening it starts adding a passkey: the link the desktop apps open is /?settings=add-passkey.
+  { id: 'add-passkey', section: 'account', requires: 'passkeys' },
   { id: 'log-out', section: 'account' },
   { id: 'delete-account', section: 'account' },
   { id: 'device-sessions', section: 'account' },
@@ -277,6 +279,16 @@ export const settingsIndex: readonly SettingEntry[] = [
 ]
 
 const byId = new Map(settingsIndex.map((entry) => [entry.id, entry]))
+
+/**
+ * Settings that start something when a link or search result opens them (an upload, a passkey).
+ * History keeps only their section, so going back or reloading never starts it again.
+ */
+export const actionSettings: ReadonlySet<string> = new Set(['add-emote', 'add-passkey'])
+
+/** What history keeps of a Settings destination: an action setting's section instead of it. */
+export const settingsHistoryTarget = (target: string) =>
+  actionSettings.has(target) ? (byId.get(target)?.section ?? target) : target
 
 /** The entry with this id, if there is one. */
 export const settingEntry = (id: string) => byId.get(id)

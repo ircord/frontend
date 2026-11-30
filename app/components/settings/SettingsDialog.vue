@@ -1,5 +1,6 @@
 <script setup vapor lang="ts">
 import {
+  actionSettings,
   sectionName,
   searchSettings,
   settingsDestination,
@@ -131,7 +132,7 @@ async function reveal(id: string) {
   if (!row.hasAttribute('tabindex')) row.tabIndex = -1
   row.scrollIntoView({ block: 'center', behavior: appearance.reducedMotion ? 'auto' : 'smooth' })
   row.focus({ preventScroll: true })
-  if (id === 'add-emote') row.dispatchEvent(new Event('setting-reveal', { bubbles: true }))
+  if (actionSettings.has(id)) row.dispatchEvent(new Event('setting-reveal', { bubbles: true }))
   row.classList.remove('setting-found')
   void row.offsetWidth // Restart the flash when the same row is found twice.
   row.classList.add('setting-found')

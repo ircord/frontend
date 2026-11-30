@@ -9,6 +9,7 @@ import { layoutLimits } from '../../stores/layout'
 import { errorText } from '../../utils/api'
 import { elementOf } from '../../utils/focus-dom'
 import { partyName } from '../../../shared/utils/party'
+import { settingsHistoryTarget } from '../../../shared/settings-index'
 import type { MessageLink } from '../../../shared/utils/message-links'
 
 /**
@@ -95,7 +96,7 @@ useViewHistory(
   computed({
     get: () => ({
       view: overlay.value,
-      settingsTab: settingsTab.value,
+      settingsTab: settingsHistoryTarget(settingsTab.value),
       profileId: profileId.value,
       networkId: networkDialog.value.id,
       channelId: channelPanel.value.id,
@@ -566,23 +567,34 @@ const { visit } = useRecentConversations()
 // Address bar ↔ open conversation, so back/forward switch conversations.
 const urlSync = useUrlSync()
 const ircLinks = useIrcLinks()
-const handlingIrcLink = ref(false)
-// irc:// links handed over by the browser arrive as ?irc=<url>.
-const stopIrc = watch(
+const handlingLink = ref(false)
+// irc:// links handed over by the browser arrive as ?irc=<url>; links into Settings as ?settings=.
+const stopLinks = watch(
   () => chat.data,
   async (data) => {
     if (!data) return
-    queueMicrotask(() => stopIrc())
-    const link = new URL(location.href).searchParams.get('irc')
-    if (!link) return
-    handlingIrcLink.value = true
+    queueMicrotask(() => stopLinks())
+    const params = new URL(location.href).searchParams
+    const link = params.get('irc')
+    // ?settings=<section or setting id> opens Settings there; the desktop apps open
+    // /?settings=add-passkey to add a passkey (docs/desktop-sign-in.md).
+    const settings = params.get('settings')
+    if (!link && !settings) return
+    handlingLink.value = true
     window.history.replaceState(null, '', location.pathname + location.hash)
     try {
-      // The join question must outlive the startup redirect, which would close it.
+      // The join question and Settings must outlive the startup redirect, which would close them.
       await urlSync.ready
-      await ircLinks.open(link)
+      // The router still has the query, and overlays put its address into history.
+      if ('irc' in route.query || 'settings' in route.query)
+        await router.replace({
+          hash: route.hash,
+          query: { ...route.query, irc: undefined, settings: undefined },
+        })
+      if (link) await ircLinks.open(link)
+      else if (settings) actions.settings(settings)
     } finally {
-      handlingIrcLink.value = false
+      handlingLink.value = false
     }
   },
   { immediate: true },
@@ -603,7 +615,7 @@ watch(
       overlay.value,
       dialogs.count,
       prompt.current.value,
-      handlingIrcLink.value,
+      handlingLink.value,
     ] as const,
   ([networkId, activeOverlay, openDialogs, activePrompt, openingLink]) => {
     if (!networkId) {
@@ -615,7 +627,7 @@ watch(
       openDialogs ||
       activePrompt ||
       openingLink ||
-      new URL(location.href).searchParams.has('irc')
+      ['irc', 'settings'].some((name) => new URL(location.href).searchParams.has(name))
     )
       return
     overlay.value = 'welcome'

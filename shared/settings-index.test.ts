@@ -4,6 +4,7 @@ import catalog from '../i18n/locales/en.json'
 import {
   searchSettings,
   settingsDestination,
+  settingsHistoryTarget,
   type SettingsAccess,
   type SettingsMessages,
 } from './settings-index'
@@ -83,6 +84,23 @@ test('the speech service settings open the voice source selector while the voice
     })
     assert.deepEqual(settingsDestination(id, access), { section: 'notifications', setting: id })
   }
+})
+
+test('the Add a passkey link opens Account, at the add button where passkeys work', () => {
+  assert.deepEqual(settingsDestination('add-passkey', access), {
+    section: 'account',
+    setting: 'add-passkey',
+  })
+  assert.deepEqual(settingsDestination('add-passkey', { ...access, passkeys: false }), {
+    section: 'account',
+  })
+})
+
+test('history keeps the section of a setting that starts something', () => {
+  assert.equal(settingsHistoryTarget('add-passkey'), 'account')
+  assert.equal(settingsHistoryTarget('add-emote'), 'emotes')
+  assert.equal(settingsHistoryTarget('passkeys'), 'passkeys')
+  assert.equal(settingsHistoryTarget('encryption'), 'encryption')
 })
 
 test('settings search lists Passkeys only where passkeys work', () => {

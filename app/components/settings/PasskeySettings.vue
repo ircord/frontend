@@ -91,6 +91,17 @@ const add = () =>
     }
   })
 
+/**
+ * A link or search result opened Add a passkey (the desktop apps open /?settings=add-passkey):
+ * starts adding once the list has loaded. The first step is the proof prompt, so the passkey
+ * prompt still follows a click.
+ */
+async function addFromLink() {
+  await until(list.isPending).toBe(false)
+  if (!list.data.value || busy.value || passkeys.value.length >= MAX_PASSKEYS) return
+  await add()
+}
+
 const rename = (passkey: Passkey) =>
   run(async () => {
     const name = await ask({
@@ -184,16 +195,22 @@ const remove = (passkey: Passkey) =>
       </ul>
       <FieldHint v-else>{{ $t('passkeys.none') }}</FieldHint>
       <FieldHint v-if="passkeys.length === 1">{{ $t('passkeys.addSecond') }}</FieldHint>
-      <div class="form-actions flex justify-end items-center gap-2">
-        <UiButton
-          size="sm"
-          :disabled="busy || passkeys.length >= MAX_PASSKEYS"
-          @click="add"
-        >
-          {{ $t('passkeys.add.action') }}
-        </UiButton>
-      </div>
     </template>
+    <!-- Rendered while the list loads too, so a link to Add a passkey finds it and waits. -->
+    <div
+      v-show="list.data.value"
+      class="form-actions flex justify-end items-center gap-2"
+      data-setting="add-passkey"
+      @setting-reveal="addFromLink"
+    >
+      <UiButton
+        size="sm"
+        :disabled="busy || passkeys.length >= MAX_PASSKEYS"
+        @click="add"
+      >
+        {{ $t('passkeys.add.action') }}
+      </UiButton>
+    </div>
     <p
       v-if="notice"
       class="text-[13px] text-muted-foreground"
