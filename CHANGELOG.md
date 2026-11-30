@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.16.0 — 2026-11-30
+
 ### New
 
 - A desktop app that supports it can ask you to confirm with a passkey in your browser, in place of your current password, when you change your password or delete your account there.
