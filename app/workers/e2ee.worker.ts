@@ -13,9 +13,9 @@
 import init, {
   E2eeDevice,
   E2eeHandoffKey,
-  type E2eePasskeyUnlock,
   envelopeClass,
 } from '../e2ee/vendor/ircord_e2ee_wasm.js'
+import { handoffSlot } from '../../shared/e2ee/handoff-slot'
 import wasmUrl from '../e2ee/vendor/ircord_e2ee_wasm_bg.wasm?url'
 import {
   E2EE_DB_PREFIX,
@@ -47,22 +47,8 @@ let blob: Uint8Array | null = null
 let dirty = false
 let ready: Promise<void> | undefined
 let queue: Promise<unknown> = Promise.resolve()
-/**
- * The desktop shell's passkey hand-off (docs/wire.md 12.5): the one-time key pair whose public
- * half the browser page seals to, then what it opened. Kept in memory only, for one unlock.
- */
-let handoffKey: E2eeHandoffKey | undefined
-let handoff: E2eePasskeyUnlock | undefined
-function dropHandoff() {
-  handoffKey?.free()
-  handoff?.free()
-  handoffKey = handoff = undefined
-}
-function needHandoff() {
-  if (!handoff)
-    throw Object.assign(new Error('No passkey was handed to this app'), { code: 'passkey' })
-  return handoff
-}
+/** The desktop shell's passkey hand-off (shared/e2ee/handoff-slot.ts). */
+const handoff = handoffSlot(() => new E2eeHandoffKey())
 
 const store = {
   load: () => blob,
@@ -220,38 +206,35 @@ const methods: Record<string, (...args: never[]) => unknown> = {
     return status()
   },
   /** The desktop shell: a one-time key for the browser page to seal the passkey's secret to. */
-  handoffKey() {
-    dropHandoff()
-    handoffKey = new E2eeHandoffKey()
-    return handoffKey.publicKey
-  },
+  handoffKey: () => handoff.start(),
   /** Opens what the page sealed, once; returns the passkey's credential ID. */
-  openHandoff(sealed: Uint8Array) {
-    const key = handoffKey
-    handoffKey = undefined
-    if (!key) throw Object.assign(new Error('No hand-off was started'), { code: 'passkey' })
-    // open() consumes the key pair, whatever it finds.
-    handoff = key.open(sealed)
-    return handoff.credentialId
-  },
+  openHandoff: (sealed: Uint8Array) => handoff.open(sealed),
+  /**
+   * Turning a passkey on from the app: opens what the page sealed, once, only if it carries the
+   * hand-off's secret and is of the chosen passkey. Returns its credential ID.
+   */
+  openHandoffWithSecret: (sealed: Uint8Array, secret: Uint8Array, credentialId: Uint8Array) =>
+    handoff.openWithSecret(sealed, secret, credentialId),
+  /** Seals the identity key under what openHandoffWithSecret opened, as its passkey's wrap. */
+  sealPasskeyWrapFromHandoff: () =>
+    handoff.useAuthenticated((unlock) => need().sealPasskeyWrapFromHandoff(unlock)),
   createFromHandoff(account: string, wrap: Uint8Array, identityKey: Uint8Array) {
-    if (device) throw Object.assign(new Error('This device already has keys'), { code: 'state' })
-    try {
-      device = adopt(E2eeDevice.createFromHandoff(store, account, wrap, needHandoff(), identityKey))
-    } finally {
-      dropHandoff()
+    if (device) {
+      handoff.drop()
+      throw Object.assign(new Error('This device already has keys'), { code: 'state' })
     }
+    device = adopt(
+      handoff.useOpened((unlock) =>
+        E2eeDevice.createFromHandoff(store, account, wrap, unlock, identityKey),
+      ),
+    )
     return status()
   },
   unlockWithHandoff(wrap: Uint8Array, identityKey: Uint8Array) {
-    try {
-      need().unlockWithHandoff(wrap, needHandoff(), identityKey)
-    } finally {
-      dropHandoff()
-    }
+    handoff.useOpened((unlock) => need().unlockWithHandoff(wrap, unlock, identityKey))
     return status()
   },
-  dropHandoff,
+  dropHandoff: () => handoff.drop(),
   /** Installs the identity key a code approval handed over, after the certificate. */
   installIdentity(sealed: Uint8Array) {
     need().installIdentity(sealed)

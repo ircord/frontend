@@ -7,7 +7,7 @@
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { passkeysQuery } from '../../queries/passkeys'
 import { passkeyCancelled } from '../../../shared/webauthn'
-import { PASSKEY_UNLOCK_CANCELLED } from '../../utils/platform'
+import { passkeyUnlockCancelled } from '../../utils/platform'
 import type { components } from '../../../shared/generated/api'
 
 const { t } = useI18n()
@@ -138,21 +138,22 @@ async function usePasskey(signIn = false) {
     if (passkeysSupported()) await e2ee.addWithPasskey(signIn)
     else await e2ee.addWithDesktopPasskey()
   } catch (error) {
-    if (passkeyCancelled(error) || unlockCancelled(error)) return
+    if (passkeyCancelled(error) || passkeyUnlockCancelled(error)) return
     passkeyProblem.value = e2ee.passkeyFailure(error)
   } finally {
     passkeyBusy.value = false
   }
 }
-/** The desktop shell's rejection when the person cancels in the browser or the app. */
-const unlockCancelled = (error: unknown) => error === PASSKEY_UNLOCK_CANCELLED
 
 // ---- Passkeys that add devices ------------------------------------------------------------------
 
 type Passkey = components['schemas']['Passkey']
 const passkeyList = useQuery({ ...passkeysQuery, enabled: () => e2ee.ready && passkeysOn.value })
 const passkeys = computed(() => passkeyList.data.value?.passkeys ?? [])
-const { canTurnOn, turnOn, turnOff } = usePasskeyEncryption()
+const { canTurnOn, turnOn, turnOff, desktopStep, cancelDesktop } = usePasskeyEncryption()
+/** In the desktop shell the passkey prompt for turning one on opens in the system browser. */
+const turnOnInBrowser = computed(() => canTurnOn.value && !passkeysSupported())
+const switchingName = ref('')
 const switching = ref(false)
 const switchNotice = ref('')
 const switchProblem = ref('')
@@ -161,6 +162,7 @@ const showOffer = computed(
 )
 async function setPasskey(passkey: Passkey, on: boolean) {
   switching.value = true
+  switchingName.value = passkey.name
   switchNotice.value = ''
   switchProblem.value = ''
   try {
@@ -169,6 +171,7 @@ async function setPasskey(passkey: Passkey, on: boolean) {
     switchProblem.value = error instanceof Error ? error.message : String(error)
   } finally {
     switching.value = false
+    switchingName.value = ''
     void queryCache.invalidateQueries({ key: passkeysQuery.key }).catch(() => {})
   }
 }
@@ -440,8 +443,15 @@ async function startFresh() {
       </div>
       <FieldHint v-if="!e2ee.info.holdsIdentity">{{ t('encryption.passkey.needsKey') }}</FieldHint>
       <FieldHint v-else-if="!canTurnOn">{{ unavailableText }}</FieldHint>
+      <FieldHint v-else-if="turnOnInBrowser && passkeys.length">
+        {{ t('encryption.passkey.browser') }}
+      </FieldHint>
       <FieldHint v-if="!passkeys.length && !passkeyList.isPending.value">
-        {{ t('encryption.passkey.noPasskeys') }}
+        {{
+          passkeysSupported()
+            ? t('encryption.passkey.noPasskeys')
+            : t('encryption.passkey.noPasskeysDesktop')
+        }}
       </FieldHint>
       <ul
         v-if="passkeys.length"
@@ -471,6 +481,30 @@ async function startFresh() {
       >
         {{ t('encryption.passkey.tooLarge') }}
       </FieldHint>
+      <div
+        v-if="desktopStep"
+        class="flex flex-wrap items-center gap-2"
+        data-encryption-passkey-browser
+      >
+        <p
+          class="m-0 text-[13px] text-muted-foreground"
+          role="status"
+        >
+          {{
+            desktopStep === 'browser'
+              ? t('encryption.passkey.browserWaiting')
+              : t('encryption.passkey.storing', { name: switchingName })
+          }}
+        </p>
+        <UiButton
+          v-if="desktopStep === 'browser'"
+          variant="secondary"
+          size="sm"
+          @click="cancelDesktop"
+        >
+          {{ t('encryption.approval.cancel') }}
+        </UiButton>
+      </div>
       <p
         v-if="switchNotice"
         class="m-0 text-[13px] text-muted-foreground"

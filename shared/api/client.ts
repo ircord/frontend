@@ -689,6 +689,8 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
       ),
     // Turning a passkey on from a desktop app (docs/wire.md 12.5.1 in ircord/e2ee): the app creates
     // a hand-off; the page in the browser takes its secret with an assertion of that passkey.
+    e2eeCreatePasskeyHandoff: (passkeyId: string) =>
+      read(client.POST('/api/v1/e2ee/passkey-handoffs', { body: { passkeyId } })),
     e2eePasskeyHandoffChallenge: (handoffId: string) =>
       read(
         client.POST('/api/v1/e2ee/passkey-handoffs/{handoffId}/challenge', {

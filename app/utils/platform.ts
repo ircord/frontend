@@ -66,6 +66,7 @@ type ClientWindow = Window &
       supportsSpeechService?: boolean
       supportsBrowserSignIn?: boolean
       supportsPasskeyUnlock?: boolean
+      supportsPasskeyTurnOn?: boolean
     }
     __TAURI__?: DesktopBridge
   }
@@ -187,6 +188,9 @@ export const browserSignInFailure = (error: unknown) =>
 /** The desktop shell's rejection of passkey_unlock when the person cancelled it. */
 export const PASSKEY_UNLOCK_CANCELLED = 'The unlock was cancelled.'
 
+/** Whether a failed passkey unlock or turn-on was the person cancelling it, which shows nothing. */
+export const passkeyUnlockCancelled = (error: unknown) => error === PASSKEY_UNLOCK_CANCELLED
+
 export function createPlatform(window: ClientWindow) {
   const desktop = window.__IRCordDesktop
   const bridge = desktop && window.__TAURI__
@@ -239,6 +243,34 @@ export function createPlatform(window: ClientWindow) {
             const result = await bridge.core.invoke<{ unlock: string }>('passkey_unlock', {
               unlock,
               ...(rpId && { rp: rpId }),
+            })
+            return result.unlock
+          },
+          cancel: async () => {
+            await bridge.core.invoke('cancel_passkey_unlock')
+          },
+        }
+      : undefined,
+    /**
+     * Let a passkey add devices to encrypted chats, from this app (docs/desktop-sign-in.md,
+     * "Turning a passkey on from the app"): the same page and listener as passkeyUnlock, with the
+     * hand-off that the web code created and the chosen passkey. The hand-off secret stays in the
+     * web code and never reaches the shell; the address carries only the hand-off's ID. Needs
+     * both supportsPasskeyUnlock and supportsPasskeyTurnOn. Resolves with the sealed result;
+     * rejects with PASSKEY_UNLOCK_CANCELLED when the person cancels.
+     */
+    passkeyTurnOn: bridge && desktop?.supportsPasskeyUnlock && desktop.supportsPasskeyTurnOn
+      ? {
+          start: async (
+            unlock: string,
+            turnOn: { handoff: string; passkey: string },
+            rpId?: string,
+          ) => {
+            const result = await bridge.core.invoke<{ unlock: string }>('passkey_unlock', {
+              unlock,
+              ...(rpId && { rp: rpId }),
+              handoff: turnOn.handoff,
+              passkey: turnOn.passkey,
             })
             return result.unlock
           },

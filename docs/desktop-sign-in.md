@@ -125,12 +125,29 @@ The desktop shell's native side runs the steps above. Its web code uses this bri
   code's encryption worker holds the key pair and opens the result. It rejects with
   `The unlock was cancelled.` when the person cancels; Settings shows nothing for that one.
 - `invoke('cancel_passkey_unlock')` stops a pending unlock.
+- `window.__IRCordDesktop.supportsPasskeyTurnOn` is `true` when the shell can turn a passkey on
+  through the same page. The web code uses it only together with `supportsPasskeyUnlock`.
+- `invoke('passkey_unlock', { unlock, rp?, handoff, passkey })` opens
+  `/desktop/unlock?…&handoff={handoff}&passkey={passkey}` in turn-on mode. `handoff` is the `id`
+  from `POST /api/v1/e2ee/passkey-handoffs`, and `passkey` is the chosen passkey's ID. Pass both
+  or neither. In this mode the shell accepts only a version 2 sealed result and resolves with
+  `{ unlock }`, as above. The web code creates the hand-off over the app's session and keeps its
+  secret in the web code, so the secret never reaches the native side.
+  `invoke('cancel_passkey_unlock')` stops it, and a cancel rejects with
+  `The unlock was cancelled.` as above.
 
 The sign-in screen shows **Sign in with your browser** only when the shell reports the flag and
 the server reports `passkeys: true` in `GET /api/v1/auth/registration`. Older servers have no
 hand-off routes and leave that field out. Settings → Encryption offers **Use a passkey** in the
 shell only when the shell reports `supportsPasskeyUnlock` and one of the account's passkeys can
 add devices. The shell signs in without `unlock`, then adds itself through `/desktop/unlock`.
+
+In a shell that reports `supportsPasskeyTurnOn`, Settings → Encryption offers the switch
+**Let “name” add devices** for each passkey when this app holds the identity key. Turning it on
+asks with the same trade-off as the web client. Settings then shows
+**Waiting for the passkey in your browser…** with **Cancel**, and **Turning on “name”…** once
+the browser has answered. A cancel shows nothing. A shell without the flag says that the desktop
+app cannot turn this on.
 
 ## Defaults
 
@@ -159,6 +176,22 @@ add devices. The shell signs in without `unlock`, then adds itself through `/des
   sends nothing more, seals nothing, and says to start again from the app.
 - The passkey gives no secret on the turn-on page: the page says that the passkey cannot add
   devices. It sends nothing, and the hand-off stays.
+- `404` from `POST /api/v1/e2ee/passkey-handoffs`: the passkey was removed, or the server has
+  encryption or passkeys turned off, or it has no hand-off routes. Settings says so. A hand-off
+  without `secret` or `credentialId` comes from an older server, and Settings says the same.
+- `409` from `POST /api/v1/e2ee/passkey-handoffs`: the account has 8 unexpired hand-offs. Each
+  cancelled or failed attempt keeps its hand-off until it expires. Settings says to wait five
+  minutes.
+- A hand-off for another passkey, or with a secret that is not 32 bytes: the app opens no page
+  and says that it could not tell which passkey was used.
+- The server's identity is not this device's, before the page opens or after it answered: the
+  app seals nothing and says that this device does not hold the identity key.
+- The app's answer does not open with the hand-off's secret and the chosen passkey: Settings says
+  that the answer did not come from the page the app opened, and seals nothing.
+- The wraps list cannot be read after the upload: the wrap stays, and Settings says to try
+  turning it on again.
+- After the upload, the wraps list names another credential for the passkey: the app removes the
+  wrap again and says that it could not tell which passkey was used.
 - `403` from the start route: the password is wrong or the confirmation expired. The page shows the error.
 - `401` from the exchange: the code expired, was used, or does not match the verifier. Start again.
 - `429` from either route: too many attempts. The start route allows 10 codes for each account in a
@@ -176,6 +209,8 @@ add devices. The shell signs in without `unlock`, then adds itself through `/des
 - [Query checks, code request and callback address](../shared/handoff.ts)
 - [Sealing for the app](../app/utils/e2ee-handoff.ts)
 - [Desktop shell bridge](../app/utils/platform.ts)
+- [Turning a passkey on from the app](../shared/e2ee/desktop-turn-on.ts) and
+  [the worker's hand-off key pair](../shared/e2ee/handoff-slot.ts)
 - [Wire specification, section 12][wire-12]
 
 [wire-12]: https://github.com/ircord/e2ee/blob/main/docs/wire.md#12-adding-a-device-with-a-passkey
