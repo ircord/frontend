@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.15.0 — 2026-11-30
+
 ### New
 
 - Experimental: a desktop app that supports it can let a passkey add devices to your encrypted chats. You confirm with that passkey on a page in your browser. You no longer need to add the browser to your encrypted chats with a code first.
