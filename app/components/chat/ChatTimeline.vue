@@ -2,7 +2,7 @@
 import { errorText } from '../../utils/api'
 import { useQuery } from '@pinia/colada'
 import type { Message } from '../../../shared/types/chat'
-import { HISTORY_PAGE, messagesQuery } from '../../queries/chat'
+import { HISTORY_PAGE, MAX_MESSAGES, messagesQuery } from '../../queries/chat'
 import { parsePrefix, stripFormatting } from '../../../shared/utils/irc'
 import { selectionLog } from '../../../shared/utils/log'
 import { isEditable } from '../../../shared/utils/focus'
@@ -349,9 +349,18 @@ function pageNearEdge() {
   const nearTop = top < distance
   if (!nearTop && !canPageNewer) return
   const nearBottom = el.scrollHeight - top - height < distance
-  if (canPageNewer && nearBottom && (!nearTop || pageDirection === 'newer')) void newer()
-  else if (canPageOlder && nearTop && (!nearBottom || pageDirection === 'older')) void older()
+  // A full window only slides: each page drops as much as it adds. When it is short enough to
+  // reach both edges (a channel of mostly joins and parts), the scroll correction after one page
+  // would page straight back, leaving the present and returning forever. Only the reader's own
+  // scrolling moves it then.
+  const sliding = nearTop && nearBottom && !firstShown.value && windowFull()
+  const direction = sliding ? readerDirection : pageDirection
+  if (sliding) readerDirection = undefined
+  if (canPageNewer && nearBottom && (!nearTop || direction === 'newer')) void newer()
+  else if (canPageOlder && nearTop && (!nearBottom || direction === 'older')) void older()
 }
+/** Another page would push the loaded window past its cap, so it would slide, not grow. */
+const windowFull = () => (history.data.value?.items.length ?? 0) + HISTORY_PAGE > MAX_MESSAGES
 async function older() {
   if (firstShown.value > 0) {
     revealFrom(Math.max(0, firstShown.value - cachedHistoryBatch))
@@ -378,26 +387,31 @@ async function newer() {
 /**
  * Older history loads as the reader nears the top, which takes a scroll event. When the loaded
  * messages don't fill the timeline there is nothing to scroll, so keep loading until they do.
+ * A full window can't fill any further: another page would only slide it.
  */
 function fillUp() {
   const id = chat.activeId
   nextTick(() => {
     const el = scroller.value
     if (!el || id !== chat.activeId || paging() || el.scrollHeight - el.clientHeight >= 300) return
-    if (pageDirection === 'newer' && history.data.value?.hasNewer && !newerFailed.value)
+    const page = history.data.value
+    if (pageDirection === 'newer' && page?.hasNewer && !newerFailed.value && !windowFull())
       void newer()
     else if (
       pageDirection === 'older' &&
-      (firstShown.value > 0 || (history.data.value?.nextCursor && !history.data.value?.syncError))
+      (firstShown.value > 0 || (page?.nextCursor && !page.syncError && !windowFull()))
     )
       void older()
   })
 }
+/** The way the reader last scrolled by hand, until a sliding window has paged for it. */
+let readerDirection: 'older' | 'newer' | undefined
 /** Wheel and swipe intent still pages at an edge when there is nothing left to scroll. */
 function scrollIntent(direction: 'up' | 'down') {
   stopResume()
   timeline.userScrollIntent(direction)
   pageDirection = direction === 'up' ? 'older' : 'newer'
+  readerDirection = pageDirection
   checkHistoryBeforePaint()
 }
 function scrollWheel(event: WheelEvent) {
@@ -448,6 +462,7 @@ watch(
     previousTop = 0
     revealedFrom.value = undefined
     pageDirection = 'older'
+    readerDirection = undefined
     newerFailed.value = false
   },
 )
