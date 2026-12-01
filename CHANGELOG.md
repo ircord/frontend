@@ -8,6 +8,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 ### Fixed
 
 - Opening a busy channel full of joins and leaves now stays on the newest messages. The button at the bottom no longer keeps switching between Jump to present and Viewing older messages.
+- Pressing Enter on a name you typed in full after @, such as @ada, now completes it like any other suggestion, so you can keep writing. Before, Enter sent the message with only the name in it. The same applies to a channel typed in full after #.
 
 ## v0.16.0 — 2026-11-30
 

@@ -322,7 +322,8 @@ try {
     await field.press('Enter')
     assert.equal(await field.evaluate((el) => el.value), '😄')
     await field.fill('')
-    // A nickname typed in full is sent by Enter, but one chosen with the arrow keys is completed.
+    // Enter completes a nickname while suggestions are open, even one typed in full, and sends
+    // once the list has closed.
     const sentBefore = sent.length
     await field.fill('@ada')
     await page.locator('.composer-suggestions').waitFor()
@@ -332,6 +333,10 @@ try {
     assert.equal(sent.length, sentBefore, 'Enter on an arrowed nickname cannot send')
     await field.fill('@ada')
     await page.locator('.composer-suggestions').waitFor()
+    await field.press('Enter')
+    assert.equal(await field.evaluate((el) => el.value), '@ada ')
+    assert.equal(sent.length, sentBefore, 'Enter on a nickname typed in full cannot send')
+    await page.locator('.composer-suggestions').waitFor({ state: 'hidden' })
     await field.press('Enter')
     assert.equal(await field.evaluate((el) => el.value), '')
     await field.fill('')
