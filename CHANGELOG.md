@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.16.1 — 2026-12-01
+
 ### Fixed
 
 - Opening a busy channel full of joins and leaves now stays on the newest messages. The button at the bottom no longer keeps switching between Jump to present and Viewing older messages.
