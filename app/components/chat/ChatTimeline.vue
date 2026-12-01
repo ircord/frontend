@@ -1,7 +1,7 @@
 <script setup vapor lang="ts">
 import { errorText } from '../../utils/api'
 import { useQuery } from '@pinia/colada'
-import type { Message } from '../../../shared/types/chat'
+import type { Message, MessagePage } from '../../../shared/types/chat'
 import { HISTORY_PAGE, MAX_MESSAGES, messagesQuery } from '../../queries/chat'
 import { parsePrefix, stripFormatting } from '../../../shared/utils/irc'
 import { selectionLog } from '../../../shared/utils/log'
@@ -9,6 +9,7 @@ import { isEditable } from '../../../shared/utils/focus'
 import { attractClock, offscreen, resolveAttract } from '../../../shared/utils/attract'
 import { unseenSince, type SeenUpTo } from '../../../shared/utils/unseen'
 import { arrivedAfter, glidesToArrivals } from '../../utils/motion-news'
+import { edgePage, fillPage, windowFull, type PageDirection } from '../../utils/history-page-intent'
 import {
   createTimelineRows,
   firstMessageOf,
@@ -312,7 +313,13 @@ function scrollLatest() {
   nextTick(() => timeline.scrollToEnd())
 }
 let previousTop = 0
-let pageDirection: 'older' | 'newer' = 'older'
+let pageDirection: PageDirection = 'older'
+/**
+ * The way the reader last scrolled with the wheel, a key or touch, kept until a sliding window
+ * pages for it. One that lands during a load waits for it. A scrollbar drag sets none, so it
+ * does not page a sliding window; the present button still does.
+ */
+let readerDirection: PageDirection | undefined
 let historyFrame: number | undefined
 const newerFailed = ref(false)
 // Read only from event callbacks: this flag needs no cached reactive subscription.
@@ -335,32 +342,33 @@ function checkHistoryBeforePaint() {
 onBeforeUnmount(() => {
   if (historyFrame !== undefined) cancelAnimationFrame(historyFrame)
 })
+/** What paging may do with the loaded window, before measuring the timeline. */
+function pagingState(page: MessagePage | undefined) {
+  return {
+    canFetchOlder: !!page?.nextCursor && !page.syncError,
+    canPageNewer: !!page?.hasNewer && !newerFailed.value,
+    hiddenRows: firstShown.value > 0,
+    windowFull: windowFull(page?.items.length ?? 0, HISTORY_PAGE, MAX_MESSAGES),
+    pageDirection,
+  }
+}
 /** Both edges advance within retained history; the present button is only a shortcut. */
 function pageNearEdge() {
   const el = scroller.value
   if (!el || paging()) return
-  const page = history.data.value
-  const canPageOlder = firstShown.value > 0 || (page?.nextCursor && !page.syncError)
-  const canPageNewer = page?.hasNewer && !newerFailed.value
-  if (!canPageOlder && !canPageNewer) return
+  const state = pagingState(history.data.value)
+  if (!state.hiddenRows && !state.canFetchOlder && !state.canPageNewer) return
   const height = el.clientHeight
   const distance = Math.max(900, height * 1.5)
   const top = el.scrollTop
   const nearTop = top < distance
-  if (!nearTop && !canPageNewer) return
+  if (!nearTop && !state.canPageNewer) return
   const nearBottom = el.scrollHeight - top - height < distance
-  // A full window only slides: each page drops as much as it adds. When it is short enough to
-  // reach both edges (a channel of mostly joins and parts), the scroll correction after one page
-  // would page straight back, leaving the present and returning forever. Only the reader's own
-  // scrolling moves it then.
-  const sliding = nearTop && nearBottom && !firstShown.value && windowFull()
-  const direction = sliding ? readerDirection : pageDirection
+  const { direction, sliding } = edgePage({ ...state, nearTop, nearBottom, readerDirection })
   if (sliding) readerDirection = undefined
-  if (canPageNewer && nearBottom && (!nearTop || direction === 'newer')) void newer()
-  else if (canPageOlder && nearTop && (!nearBottom || direction === 'older')) void older()
+  if (direction === 'newer') void newer()
+  else if (direction === 'older') void older()
 }
-/** Another page would push the loaded window past its cap, so it would slide, not grow. */
-const windowFull = () => (history.data.value?.items.length ?? 0) + HISTORY_PAGE > MAX_MESSAGES
 async function older() {
   if (firstShown.value > 0) {
     revealFrom(Math.max(0, firstShown.value - cachedHistoryBatch))
@@ -386,26 +394,19 @@ async function newer() {
 }
 /**
  * Older history loads as the reader nears the top, which takes a scroll event. When the loaded
- * messages don't fill the timeline there is nothing to scroll, so keep loading until they do.
- * A full window can't fill any further: another page would only slide it.
+ * messages don't fill the timeline there is nothing to scroll, so keep loading until they do,
+ * or until the window is full.
  */
 function fillUp() {
   const id = chat.activeId
   nextTick(() => {
     const el = scroller.value
     if (!el || id !== chat.activeId || paging() || el.scrollHeight - el.clientHeight >= 300) return
-    const page = history.data.value
-    if (pageDirection === 'newer' && page?.hasNewer && !newerFailed.value && !windowFull())
-      void newer()
-    else if (
-      pageDirection === 'older' &&
-      (firstShown.value > 0 || (page?.nextCursor && !page.syncError && !windowFull()))
-    )
-      void older()
+    const direction = fillPage(pagingState(history.data.value))
+    if (direction === 'newer') void newer()
+    else if (direction === 'older') void older()
   })
 }
-/** The way the reader last scrolled by hand, until a sliding window has paged for it. */
-let readerDirection: 'older' | 'newer' | undefined
 /** Wheel and swipe intent still pages at an edge when there is nothing left to scroll. */
 function scrollIntent(direction: 'up' | 'down') {
   stopResume()
