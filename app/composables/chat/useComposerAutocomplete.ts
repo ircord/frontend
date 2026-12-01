@@ -58,7 +58,7 @@ export function useComposerAutocomplete({ draft, input, rawMode, setDraft }: Opt
     if (match[1] !== undefined && Object.hasOwn(emoticons, `:${match[1]}`)) return null
     // “/unignore @ju” completes from the ignore list on Tab, not from people who are here.
     if (match[2] !== undefined && /^\/unignore\s+@\S*$/i.test(before)) return null
-    // A finished mention (“@PeterPowers ” or “@here ” after Tab) is done: no list, so Enter sends.
+    // A finished mention (“@PeterPowers ” or “@here ” after completion) is done: no list, so Enter sends.
     if (
       match[2] !== undefined &&
       /\s$/.test(match[2]) &&
@@ -365,11 +365,11 @@ export function useComposerAutocomplete({ draft, input, rawMode, setDraft }: Opt
     }
     return false
   }
-  /** Leaving the field hides suggestions until the caret moves. */
   /** Pointer hover moves the highlight like the arrow keys do. */
   function highlight(next: number) {
     index.value = next
   }
+  /** Leaving the field hides suggestions until the caret moves. */
   const dismiss = () => (dismissedAt.value = caret.value)
   const reset = () => (tabCycle = null)
 

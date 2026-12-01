@@ -49,6 +49,11 @@ try {
   await context.routeWebSocket('**/api/v1/events**', (connection) => {
     socket = connection
     connections++
+    // A demo session sends over the socket instead of POSTing.
+    connection.onMessage((frame) => {
+      const message = JSON.parse(String(frame))
+      if (message.type === 'message.send') sent.push(message)
+    })
     if (!holdReady) connection.send(JSON.stringify({ v: 1, type: 'session.ready', cursor: seq }))
   })
   await context.route('**/data/emoji-v18.json', async (route) => {
@@ -70,7 +75,11 @@ try {
       sent.push(message)
       body = { clientId: message.clientId }
     } else if (path.includes('/messages')) body = { items: [], nextCursor: null }
-    else if (path.endsWith('/inbox/unread')) body = { unread: 0 }
+    // Marking the channel read answers with the conversation record.
+    else if (request.method() === 'PATCH' && path.includes('/conversations/')) {
+      const id = path.split('/conversations/')[1]?.split('/')[0]
+      body = snapshot.conversations.find((c) => c.id === id) ?? {}
+    } else if (path.endsWith('/inbox/unread')) body = { unread: 0 }
     else if (path.endsWith('/saved-message-ids')) body = { items: [] }
     else if (path.endsWith('/app/appearance')) body = { settings: {} }
     else if (path.endsWith('/app/preferences')) body = { preferences: {} }
@@ -339,6 +348,9 @@ try {
     await page.locator('.composer-suggestions').waitFor({ state: 'hidden' })
     await field.press('Enter')
     assert.equal(await field.evaluate((el) => el.value), '')
+    for (let i = 0; i < 50 && sent.length === sentBefore; i++) await page.waitForTimeout(20)
+    assert.equal(sent.length, sentBefore + 1, 'Enter sends once the list has closed')
+    assert.equal(sent.at(-1).text.trim(), '@ada')
     await field.fill('')
     assert(await gif.isVisible())
     assert(await emojiButton.isVisible())
