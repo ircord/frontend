@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.17.0 — 2026-12-02
+
 ### New
 
 - Settings has a Bots section. Add a bot with its password, then change its profile, picture and password from your own account, or hand it over to someone else.
