@@ -22,6 +22,9 @@ const atLimit = computed(
 )
 
 const selectedId = ref('')
+/** The notice below says something about this bot; it goes when the bot leaves the list. */
+const notice = ref('')
+let noticeBotId = ''
 const selected = computed<BotAccount | undefined>(
   () => list.value.find((bot) => bot.id === selectedId.value) ?? list.value[0],
 )
@@ -30,6 +33,8 @@ watch(
   list,
   (items) => {
     if (!items.some((bot) => bot.id === selectedId.value)) selectedId.value = items[0]?.id ?? ''
+    // "You now manage X" is stale once X is gone.
+    if (!items.some((bot) => bot.id === noticeBotId)) notice.value = ''
   },
   { immediate: true },
 )
@@ -39,7 +44,6 @@ async function refresh() {
   await queryCache.invalidateQueries({ key: ['bots'] }).catch(() => {})
 }
 
-const notice = ref('')
 const username = ref('')
 const password = ref('')
 const addError = ref('')
@@ -56,6 +60,7 @@ async function add() {
     username.value = password.value = ''
     await refresh()
     selectedId.value = bot.id
+    noticeBotId = bot.id
     notice.value = t('bots.add.added', { name: bot.username })
   } catch (e) {
     addError.value = errorText(e, (key) => t(key))
@@ -77,6 +82,7 @@ async function answer(offer: { botId: string; username: string }, accept: boolea
     await refresh()
     if (accept) {
       selectedId.value = offer.botId
+      noticeBotId = offer.botId
       notice.value = t('bots.offers.accepted', { name: offer.username })
     }
   } catch (e) {
@@ -154,6 +160,7 @@ async function answer(offer: { botId: string; username: string }, accept: boolea
             id="bots-select"
             v-model="selectedId"
             class="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground"
+            @change="notice = ''"
           >
             <option
               v-for="bot in list"

@@ -854,12 +854,16 @@ export const useChatStore = defineStore('chat', () => {
     })
   }
 
+  /** Members `adoptMember` added: nothing else keeps their copy live, so a newer answer replaces it. */
+  const adoptedMembers = new Set<string>()
   /**
    * Adds a person the server told us about (a bot's owner, who may share no channel with us), so
-   * their profile card can open. A member we already have is left alone: live data wins.
+   * their profile card can open. A member we already have is left alone: live data wins, unless
+   * the copy is one we added ourselves.
    */
   function adoptMember(found: Member) {
-    if (member(found.id)) return
+    if (member(found.id) && !adoptedMembers.has(found.id)) return
+    adoptedMembers.add(found.id)
     queueMemberUpdate(found)
     flushMembers()
   }

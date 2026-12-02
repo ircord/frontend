@@ -525,8 +525,6 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
     // Bots a person manages from their own account (ircord/issues#239).
     bots: () => read(client.GET('/api/v1/bots')),
     linkBot: (body: Schema['BotLink']) => read(client.POST('/api/v1/bots', { body })),
-    bot: (botId: string) =>
-      read(client.GET('/api/v1/bots/{botId}', { params: { path: { botId } } })),
     botProfile: (botId: string) =>
       read(client.GET('/api/v1/bots/{botId}/profile', { params: { path: { botId } } })),
     updateBotProfile: (botId: string, body: Schema['ProfileUpdate']) =>

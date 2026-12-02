@@ -22,37 +22,64 @@ const bot = ref('')
 const owner = ref('')
 const reason = ref('')
 const busy = ref(false)
-const error = ref('')
-const notice = ref('')
+/** The form's own answer, under the form. */
+const formFeedback = reactive({ notice: '', error: '' })
+/**
+ * The answer to an action on a row, shown beside the list, where the person is looking: an
+ * error stays on the row it is about; a notice, which can be about a row that is gone, heads the
+ * list.
+ */
+const listFeedback = reactive({ notice: '', error: '', bot: '' })
+
 async function refresh() {
   await Promise.all([
     queryCache.invalidateQueries({ key: administrationBotsQuery.key }).catch(() => {}),
     queryCache.invalidateQueries({ key: ['administration', 'audit'] }).catch(() => {}),
   ])
 }
-async function assign(botName: string, ownerName: string, why?: string) {
-  error.value = ''
-  notice.value = ''
+function clearFeedback() {
+  Object.assign(formFeedback, { notice: '', error: '' })
+  Object.assign(listFeedback, { notice: '', error: '', bot: '' })
+}
+/** Runs an action, reports it in `feedback`, and reports whether it worked. */
+async function attempt(
+  botName: string,
+  fromList: boolean,
+  done: string,
+  run: () => Promise<unknown>,
+) {
+  clearFeedback()
   busy.value = true
   try {
-    await apiClient().administrationAssignBotOwner({
-      bot: botName,
-      owner: ownerName,
-      ...(why ? { reason: why } : {}),
-    })
-    notice.value = t('administration.botOwnerAssigned', { owner: ownerName, bot: botName })
+    await run()
+    if (fromList) listFeedback.notice = done
+    else formFeedback.notice = done
     await refresh()
     return true
   } catch (e) {
     refused(e)
-    error.value = errorText(e, (key) => t(key))
+    const text = errorText(e, (key) => t(key))
+    if (fromList) Object.assign(listFeedback, { error: text, bot: botName })
+    else formFeedback.error = text
     return false
   } finally {
     busy.value = false
   }
 }
+const assign = (botName: string, ownerName: string, fromList: boolean, why?: string) =>
+  attempt(
+    botName,
+    fromList,
+    t('administration.botOwnerAssigned', { owner: ownerName, bot: botName }),
+    () =>
+      apiClient().administrationAssignBotOwner({
+        bot: botName,
+        owner: ownerName,
+        ...(why ? { reason: why } : {}),
+      }),
+  )
 async function submit() {
-  if (await assign(bot.value.trim(), owner.value.trim(), reason.value.trim() || undefined))
+  if (await assign(bot.value.trim(), owner.value.trim(), false, reason.value.trim() || undefined))
     bot.value = owner.value = reason.value = ''
 }
 async function change(botName: string) {
@@ -61,7 +88,7 @@ async function change(botName: string) {
     label: t('administration.changeBotOwnerLabel'),
     confirm: t('administration.changeBotOwner'),
   })
-  if (next?.trim()) await assign(botName, next.trim())
+  if (next?.trim()) await assign(botName, next.trim(), true)
 }
 async function remove(botId: string, botName: string) {
   const why = await ask({
@@ -73,26 +100,17 @@ async function remove(botId: string, botName: string) {
     allowEmpty: true,
   })
   if (why === null) return
-  error.value = ''
-  notice.value = ''
-  busy.value = true
-  try {
-    await apiClient().administrationRemoveBotOwner(botId, why.trim() || undefined)
-    notice.value = t('administration.botOwnerRemoved', { bot: botName })
-    await refresh()
-  } catch (e) {
-    refused(e)
-    error.value = errorText(e, (key) => t(key))
-  } finally {
-    busy.value = false
-  }
+  await attempt(botName, true, t('administration.botOwnerRemoved', { bot: botName }), () =>
+    apiClient().administrationRemoveBotOwner(botId, why.trim() || undefined),
+  )
 }
-const source = (item: (typeof items.value)[number]) =>
-  item.owner.source === 'admin'
-    ? item.owner.grantedBy
-      ? t('administration.botSource.admin', { by: item.owner.grantedBy })
-      : t('administration.botSource.adminUnknown')
-    : t(`administration.botSource.${item.owner.source}`)
+type Row = (typeof items.value)[number]
+/** How the owner got the bot. */
+function source(item: Row) {
+  if (item.owner.source !== 'admin') return t(`administration.botSource.${item.owner.source}`)
+  if (item.owner.grantedBy) return t('administration.botSource.admin', { by: item.owner.grantedBy })
+  return t('administration.botSource.adminUnknown')
+}
 </script>
 <template>
   <div class="admin-page grid gap-7">
@@ -135,19 +153,24 @@ const source = (item: (typeof items.value)[number]) =>
         </div>
       </form>
       <FieldHint
-        v-if="notice"
+        v-if="formFeedback.notice"
         role="status"
-        >{{ notice }}</FieldHint
+        >{{ formFeedback.notice }}</FieldHint
       >
       <UiAlert
-        v-if="error"
+        v-if="formFeedback.error"
         as="p"
         variant="destructive"
         presentation="inline"
-        >{{ error }}</UiAlert
+        >{{ formFeedback.error }}</UiAlert
       >
     </SettingGroup>
     <SettingGroup :title="$t('administration.bots')">
+      <FieldHint
+        v-if="listFeedback.notice"
+        role="status"
+        >{{ listFeedback.notice }}</FieldHint
+      >
       <UiAlert
         v-if="bots.error.value"
         as="p"
@@ -177,10 +200,7 @@ const source = (item: (typeof items.value)[number]) =>
             <small
               >{{ item.status === 'connected' ? $t('bots.connected') : $t('bots.notConnected') }} ·
               {{ $t('administration.botOwner', { owner: item.owner.username }) }} ·
-              <time
-                :datetime="item.owner.grantedAt"
-                :title="full(item.owner.grantedAt)"
-                >{{ source(item) }}</time
+              <span :title="full(item.owner.grantedAt)">{{ source(item) }}</span
               ><template v-if="item.offer">
                 · {{ $t('administration.botOffered', { to: item.offer.username }) }}</template
               ></small
@@ -204,6 +224,14 @@ const source = (item: (typeof items.value)[number]) =>
           >
             {{ $t('administration.removeBotOwner') }}
           </UiButton>
+          <UiAlert
+            v-if="listFeedback.error && listFeedback.bot === item.username"
+            as="p"
+            variant="destructive"
+            presentation="inline"
+            class="basis-full"
+            >{{ listFeedback.error }}</UiAlert
+          >
         </li>
       </ul>
     </SettingGroup>

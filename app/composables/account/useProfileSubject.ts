@@ -5,8 +5,8 @@ import type { BotAccount, Member, ProfileUpdate } from '../../../shared/types/ch
  * bot you manage. The editors read and write only through this, so one form serves both.
  */
 export interface ProfileSubject {
-  /** For element ids and :key: the network id for yourself, `bot-<id>` for a bot. */
-  key: string
+  /** True for a bot you manage: its editor words things about the bot, not about you. */
+  bot: boolean
   member: Ref<Member | undefined>
   /** Shown while no profile name is set. */
   fallbackNick: Ref<string | undefined>
@@ -22,7 +22,7 @@ export function useOwnProfileSubject(networkId: string): ProfileSubject {
   const chat = useChatStore()
   const network = computed(() => chat.data?.networks.find((item) => item.id === networkId))
   return {
-    key: networkId,
+    bot: false,
     member: computed(() => chat.selfFor(networkId)),
     fallbackNick: computed(() => network.value?.nick),
     fallbackRealname: computed(() => network.value?.realname),
@@ -44,7 +44,7 @@ export function useBotProfileSubject(bot: Ref<BotAccount>): ProfileSubject {
     },
   )
   return {
-    key: `bot-${bot.value.id}`,
+    bot: true,
     member,
     fallbackNick: computed(() => bot.value.username),
     fallbackRealname: computed(() => undefined),

@@ -7,7 +7,6 @@
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { botActivityQuery } from '../../queries/bots'
 import { passkeysQuery } from '../../queries/passkeys'
-import { auditLabelKey } from '../../utils/audit'
 import { confirmWithPasskey } from '../../utils/passkeys'
 import { passkeyCancelled } from '../../../shared/webauthn'
 import type { BotAccount } from '../../../shared/types/chat'
@@ -28,6 +27,8 @@ const passkeyList = useQuery({ ...passkeysQuery, enabled: () => auth.passkeys })
 const hasPasskey = computed(() => auth.passkeys && !!passkeyList.data.value?.passkeys.length)
 const activity = useQuery(() => botActivityQuery(props.bot.id))
 const date = (iso: string) => d(new Date(iso), { year: 'numeric', month: 'long', day: 'numeric' })
+const shortDate = (iso: string) =>
+  d(new Date(iso), { year: 'numeric', month: 'short', day: 'numeric' })
 
 /** Reread everything about bots: the list, the offers and each bot's activity. */
 async function refresh() {
@@ -159,10 +160,6 @@ async function deleteBot() {
     letGoBusy.value = false
   }
 }
-const actionText = (event: { action: string; outcome: string }) => {
-  const key = auditLabelKey(event)
-  return key ? t(key) : event.action
-}
 </script>
 <template>
   <div class="bot-panel grid gap-6">
@@ -233,9 +230,16 @@ const actionText = (event: { action: string; outcome: string }) => {
           maxlength="128"
           required
           :help="$t('bots.password.hint')"
-          :error="passwordError || undefined"
           :status="passwordNotice || undefined"
         />
+        <!-- The refusal is about your proof, not the new password, so it sits apart from both. -->
+        <UiAlert
+          v-if="passwordError"
+          as="p"
+          variant="destructive"
+          presentation="inline"
+          >{{ passwordError }}</UiAlert
+        >
         <div class="form-actions flex justify-end items-center gap-2 mt-5">
           <UiButton
             size="sm"
@@ -318,7 +322,7 @@ const actionText = (event: { action: string; outcome: string }) => {
       }}</SettingsDescription>
       <ul
         v-else
-        class="bot-activity list-none m-0 grid gap-1.5 rounded-lg bg-card p-3.5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] text-[13px] [&_li]:flex [&_li]:gap-2.5 [&_time]:shrink-0 [&_time]:w-[10ch] [&_time]:text-faint [&_time]:tabular-nums [&_small]:text-muted-foreground"
+        class="bot-activity list-none m-0 grid gap-1.5 rounded-lg bg-card p-3.5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] text-[13px] [&_li]:flex [&_li]:gap-2.5 [&_time]:shrink-0 [&_time]:w-[12ch] [&_time]:text-faint [&_time]:tabular-nums [&_small]:text-muted-foreground"
       >
         <li
           v-for="(event, index) in activity.data.value.items"
@@ -327,19 +331,14 @@ const actionText = (event: { action: string; outcome: string }) => {
           <time
             :datetime="event.at"
             :title="full(event.at)"
-            >{{ new Date(event.at).toLocaleDateString() }}</time
+            >{{ shortDate(event.at) }}</time
           >
-          <span
-            ><strong>{{ event.actor }}</strong> {{ actionText(event) }}
-            <strong>{{ event.target }}</strong
-            ><small> ({{ event.outcome }})</small
-            ><small v-if="event.reason"> — {{ event.reason }}</small></span
-          >
+          <AuditLine :event="event" />
         </li>
       </ul>
     </SettingGroup>
 
-    <SettingGroup :title="$t('bots.release.action')">
+    <SettingGroup :title="$t('bots.letGo.title')">
       <div class="flex flex-wrap gap-2">
         <UiButton
           variant="secondary"

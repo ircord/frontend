@@ -10,6 +10,8 @@ import {
   type SettingsAccess,
   type SettingsSectionId,
 } from '../../../shared/settings-index'
+import { useQuery } from '@pinia/colada'
+import { botsQuery } from '../../queries/bots'
 import { schemeFamilies, schemeFor } from '../../../shared/schemes'
 
 /**
@@ -42,6 +44,12 @@ const $n = n
 const messages = useSettingsMessages()
 const { nativeDevice, notifications: platformNotifications } = usePlatform()
 
+/** The bots this account manages, for the search: a bot's own settings exist only with one. */
+const botList = useQuery({
+  ...botsQuery,
+  enabled: () => !!chat.data?.capabilities.bots,
+})
+const botLimit = computed(() => chat.data?.capabilities.bots?.maxBots ?? 0)
 const access = computed<SettingsAccess>(() => ({
   nativeDevice,
   emoteAdd: !!(media.instanceQuery.data?.canAdd ?? media.instanceQuery.data?.canManage),
@@ -53,6 +61,8 @@ const access = computed<SettingsAccess>(() => ({
   speechServiceOn: !localSpeech.active.value,
   passkeys: useAuthStore().passkeys,
   bots: !!chat.data?.capabilities.bots,
+  hasBots: !!botList.data.value?.items.length,
+  canAddBot: !botLimit.value || (botList.data.value?.items.length ?? 0) < botLimit.value,
 }))
 
 /** A part of a section that was once its own section (Read aloud). */

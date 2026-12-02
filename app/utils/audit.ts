@@ -14,7 +14,9 @@ const labels: Record<string, string> = {
   'bot-link': 'administration.linkedBot',
   'bot-assign': 'administration.assignedBotOwner',
   'bot-unlink': 'administration.unlinkedBot',
+  'bot-unlink:released': 'administration.stoppedManagingBot',
   'bot-handover': 'administration.handedOverBot',
+  'bot-handover:accepted': 'administration.acceptedBot',
   'bot-handover:offered': 'administration.offeredBot',
   'bot-handover:cancelled': 'administration.cancelledBotOffer',
   'bot-handover:declined': 'administration.declinedBotOffer',
@@ -42,3 +44,28 @@ export const verbFirstActions = new Set([
   'bot-password',
   'bot-delete',
 ])
+
+/** Bot marks succeed only as “marked” or “unmarked”; refused or unconfirmed ones are attempts. */
+const botMarks = new Set(['bot-mark', 'bot-unmark'])
+/** Message deletions record how many were deleted; show that with the entry. */
+export const deletions = new Set(['message-delete', 'messages-delete-recent'])
+
+/**
+ * Whether an entry records an attempt rather than something done. Deletions succeed only with an
+ * outcome that starts with “deleted” or “started”; anything else (refused, unconfirmed, already
+ * deleted, failed) is an attempt.
+ */
+export function auditFailed(event: { action: string; outcome: string }) {
+  if (deletions.has(event.action))
+    return !event.outcome.startsWith('deleted') && !event.outcome.startsWith('started')
+  if (botMarks.has(event.action)) return event.outcome !== 'marked' && event.outcome !== 'unmarked'
+  return event.outcome.startsWith('refused') || event.outcome === 'failed'
+}
+
+/** The catalog sentence that frames an entry: who, what, and whether it was an attempt. */
+export function auditKeypath(event: { action: string; outcome: string }) {
+  const failed = auditFailed(event)
+  if (verbFirstActions.has(event.action))
+    return failed ? 'administration.auditBotFailed' : 'administration.auditBotSuccess'
+  return failed ? 'administration.auditFailed' : 'administration.auditSuccess'
+}

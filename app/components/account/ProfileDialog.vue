@@ -423,7 +423,7 @@ function closeOnChannel(event: MouseEvent) {
           </div>
         </section>
         <dl
-          v-if="details.length"
+          v-if="details.length || manager"
           class="stat-strip mt-4"
         >
           <div
@@ -433,13 +433,10 @@ function closeOnChannel(event: MouseEvent) {
             <dt>{{ row.label }}</dt>
             <dd>{{ row.value }}</dd>
           </div>
-        </dl>
-        <dl
-          v-if="manager"
-          class="stat-strip mt-4"
-          data-profile-managed-by
-        >
-          <div>
+          <div
+            v-if="manager"
+            data-profile-managed-by
+          >
             <dt>{{ $t('profileDialog.managedBy') }}</dt>
             <dd>
               <button

@@ -10,7 +10,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 - Settings has a Bots section. Add a bot with its password, then change its profile, picture and password from your own account, or hand it over to someone else.
 - A bot's profile card shows who manages it. Select the name to open that person's profile.
 - Administration has a Bots section, where server owners assign, change and remove a bot's owner.
-- A desktop app that supports it can ask you to confirm with a passkey in your browser when you change a bot's password, hand a bot over, or delete a bot.
+- A desktop app that supports it can ask you to confirm with a passkey in your browser. This covers changing a bot's password, handing a bot over and deleting a bot.
 
 ## v0.16.1 — 2026-12-01
 

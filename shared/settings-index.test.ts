@@ -21,6 +21,8 @@ const access: SettingsAccess = {
   speechServiceOn: true,
   passkeys: true,
   bots: true,
+  hasBots: true,
+  canAddBot: true,
 }
 
 test('the voice model settings open its switch until it is on', () => {

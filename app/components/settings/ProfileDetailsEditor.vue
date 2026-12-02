@@ -15,7 +15,9 @@ import { fieldChanges, mergeFields } from './profile-draft'
  * with other people (status, headline, pronouns, where and when they are, what they like, and
  * how the card looks). Saved together with one button, like the fields above.
  */
-const props = defineProps<{ networkId?: string; subject?: ProfileSubject }>()
+const props = defineProps<
+  { networkId: string; subject?: never } | { subject: ProfileSubject; networkId?: never }
+>()
 const subject = props.subject ?? useOwnProfileSubject(props.networkId!)
 const { t, locale } = useI18n()
 const $t = t
@@ -161,7 +163,9 @@ const card =
     @submit.prevent="save"
   >
     <SettingsSubtitle>{{ $t('profileDetails.title') }}</SettingsSubtitle>
-    <FieldHint class="m-0">{{ $t('profileDetails.help') }}</FieldHint>
+    <FieldHint class="m-0">{{
+      subject.bot ? $t('bots.profile.detailsHelp') : $t('profileDetails.help')
+    }}</FieldHint>
 
     <section
       :class="card"
@@ -284,7 +288,7 @@ const card =
                 class="self-center"
                 @click="useDeviceTimezone"
               >
-                {{ $t('profileDetails.useMine') }}
+                {{ subject.bot ? $t('bots.profile.useDeviceZone') : $t('profileDetails.useMine') }}
               </UiButton>
             </div>
           </template>

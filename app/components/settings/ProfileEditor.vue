@@ -13,8 +13,14 @@ import {
 import { mergeProfileFields, profileChanges, type ProfileFields } from './profile-draft'
 import type { Member } from '../../../shared/types/chat'
 import type { ProfileSubject } from '../../composables/account/useProfileSubject'
-/** Your own profile on `networkId`, or whatever profile the `subject` stands for (a bot's). */
-const props = defineProps<{ networkId?: string; subject?: ProfileSubject }>()
+/**
+ * Your own profile on `networkId`, or whatever profile the `subject` stands for (a bot's). The
+ * network is read once: a caller that changes it must key this component by it, as
+ * ProfileSettings does.
+ */
+const props = defineProps<
+  { networkId: string; subject?: never } | { subject: ProfileSubject; networkId?: never }
+>()
 const subject = props.subject ?? useOwnProfileSubject(props.networkId!)
 const instanceOrigin = useInstanceOrigin()
 const appearance = useAppearanceStore()
@@ -230,15 +236,15 @@ async function saveProfile() {
       class="profile-form"
       @submit.prevent="saveProfile"
     >
-      <template v-if="subject.serverName.value">
+      <template v-if="subject.bot">
+        <SettingsSubtitle>{{ $t('bots.profile.title') }}</SettingsSubtitle>
+        <FieldHint>{{ $t('bots.profile.help') }}</FieldHint>
+      </template>
+      <template v-else>
         <SettingsSubtitle>{{
           $t('profile.forServer', { server: subject.serverName.value })
         }}</SettingsSubtitle>
         <FieldHint>{{ $t('profile.serverHelp') }}</FieldHint>
-      </template>
-      <template v-else>
-        <SettingsSubtitle>{{ $t('bots.profile.title') }}</SettingsSubtitle>
-        <FieldHint>{{ $t('bots.profile.help') }}</FieldHint>
       </template>
       <div class="profile-identity flex items-start gap-5 mt-4 mr-0 mb-5 ml-0">
         <div
@@ -321,7 +327,7 @@ async function saveProfile() {
                 <template #nick>{{ subject.fallbackNick.value ?? user?.nick }}</template>
               </i18n-t>
               <template v-if="!name.trim()">{{
-                subject.serverName.value ? $t('profile.leaveBlank') : $t('bots.profile.leaveBlank')
+                subject.bot ? $t('bots.profile.leaveBlank') : $t('profile.leaveBlank')
               }}</template>
             </template>
           </AppField>
@@ -344,7 +350,7 @@ async function saveProfile() {
                   :disabled="processingAvatar || saving"
                   @click="avatarInput?.click()"
                 >
-                  {{ $t('profile.uploadOwn') }}
+                  {{ subject.bot ? $t('bots.profile.uploadOwn') : $t('profile.uploadOwn') }}
                 </UiButton>
               </template>
             </i18n-t></small
@@ -404,7 +410,7 @@ async function saveProfile() {
         <FieldLabel
           for="profile-bio"
           class="m-0"
-          >{{ $t('profile.aboutYou') }}</FieldLabel
+          >{{ subject.bot ? $t('bots.profile.aboutYou') : $t('profile.aboutYou') }}</FieldLabel
         ><FieldHint
           as="small"
           aria-live="polite"
@@ -416,7 +422,9 @@ async function saveProfile() {
         v-model="bio"
         rows="3"
         maxlength="300"
-        :placeholder="$t('profile.bioPlaceholder')"
+        :placeholder="
+          subject.bot ? $t('bots.profile.bioPlaceholder') : $t('profile.bioPlaceholder')
+        "
       />
       <div class="form-actions flex justify-end items-center gap-2 mt-5">
         <UiAlert

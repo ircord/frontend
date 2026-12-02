@@ -116,6 +116,10 @@ export interface SettingsAccess {
   passkeys: boolean
   /** The server lets accounts manage bots. */
   bots: boolean
+  /** This account manages at least one bot, so a bot's own settings exist. */
+  hasBots: boolean
+  /** This account can add another bot: it is below the limit. */
+  canAddBot: boolean
 }
 
 type Requirement = keyof SettingsAccess
@@ -282,9 +286,9 @@ export const settingsIndex: readonly SettingEntry[] = [
   { id: 'device-sessions', section: 'account' },
 
   // Bots
-  { id: 'bots-add', section: 'bots', requires: 'bots' },
-  { id: 'bots-password', section: 'bots', requires: 'bots' },
-  { id: 'bots-handover', section: 'bots', requires: 'bots' },
+  { id: 'bots-add', section: 'bots', requires: 'canAddBot' },
+  { id: 'bots-password', section: 'bots', requires: 'hasBots' },
+  { id: 'bots-handover', section: 'bots', requires: 'hasBots' },
 
   // Shortcuts and About
   { id: 'keyboard-shortcuts', section: 'shortcuts' },
