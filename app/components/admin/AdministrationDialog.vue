@@ -12,6 +12,7 @@ const sections = [
   { id: 'status', name: 'administration.status', icon: 'monitor', tone: 'blue' },
   { id: 'database', name: 'administration.database', icon: 'server', tone: 'orange' },
   { id: 'users', name: 'administration.users', icon: 'users', tone: 'green' },
+  { id: 'bots', name: 'administration.bots', icon: 'bot', tone: 'pink' },
   { id: 'welcome', name: 'administration.welcome', icon: 'compass', tone: 'purple' },
   { id: 'emoji', name: 'administration.emoji', icon: 'smile', tone: 'yellow' },
   { id: 'encryption', name: 'administration.encryptionTitle', icon: 'lock', tone: 'cyan' },
@@ -76,6 +77,7 @@ const { t: $t } = useI18n()
         </SettingsTitle>
         <AdminStatus v-if="tab === 'status'" />
         <AdminDatabase v-else-if="tab === 'database'" />
+        <AdminBots v-else-if="tab === 'bots'" />
         <AdminWelcome v-else-if="tab === 'welcome'" />
         <AdminEmoji v-else-if="tab === 'emoji'" />
         <AdminEncryption v-else-if="tab === 'encryption'" />

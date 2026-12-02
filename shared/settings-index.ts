@@ -25,6 +25,7 @@ export type NavTone = 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 
 export const settingsSections = [
   { id: 'profile', name: 'settings.sections.profile', icon: 'user', tone: 'blue', group: 'user' },
   { id: 'account', name: 'settings.sections.account', icon: 'key', tone: 'yellow', group: 'user' },
+  { id: 'bots', name: 'settings.sections.bots', icon: 'bot', tone: 'purple', group: 'user' },
   {
     id: 'encryption',
     name: 'settings.sections.encryption',
@@ -113,6 +114,12 @@ export interface SettingsAccess {
   speechServiceOn: boolean
   /** The server has passkeys on and this browser can use them. */
   passkeys: boolean
+  /** The server lets accounts manage bots. */
+  bots: boolean
+  /** This account manages at least one bot, so a bot's own settings exist. */
+  hasBots: boolean
+  /** This account can add another bot: it is below the limit. */
+  canAddBot: boolean
 }
 
 type Requirement = keyof SettingsAccess
@@ -277,6 +284,11 @@ export const settingsIndex: readonly SettingEntry[] = [
   { id: 'log-out', section: 'account' },
   { id: 'delete-account', section: 'account' },
   { id: 'device-sessions', section: 'account' },
+
+  // Bots
+  { id: 'bots-add', section: 'bots', requires: 'canAddBot' },
+  { id: 'bots-password', section: 'bots', requires: 'hasBots' },
+  { id: 'bots-handover', section: 'bots', requires: 'hasBots' },
 
   // Shortcuts and About
   { id: 'keyboard-shortcuts', section: 'shortcuts' },

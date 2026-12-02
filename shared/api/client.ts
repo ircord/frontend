@@ -522,6 +522,54 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
           body: { bot },
         }),
       ),
+    // Bots a person manages from their own account (ircord/issues#239).
+    bots: () => read(client.GET('/api/v1/bots')),
+    linkBot: (body: Schema['BotLink']) => read(client.POST('/api/v1/bots', { body })),
+    botProfile: (botId: string) =>
+      read(client.GET('/api/v1/bots/{botId}/profile', { params: { path: { botId } } })),
+    updateBotProfile: (botId: string, body: Schema['ProfileUpdate']) =>
+      read(client.PATCH('/api/v1/bots/{botId}/profile', { params: { path: { botId } }, body })),
+    setBotPassword: (botId: string, body: Schema['BotPasswordChange']) =>
+      read(client.POST('/api/v1/bots/{botId}/password', { params: { path: { botId } }, body })),
+    botActivity: (botId: string, limit = 50) =>
+      read(
+        client.GET('/api/v1/bots/{botId}/activity', {
+          params: { path: { botId }, query: { limit } },
+        }),
+      ),
+    offerBot: (botId: string, body: Schema['BotHandover']) =>
+      read(client.POST('/api/v1/bots/{botId}/handover', { params: { path: { botId } }, body })),
+    cancelBotOffer: (botId: string) =>
+      empty(client.DELETE('/api/v1/bots/{botId}/handover', { params: { path: { botId } } })),
+    releaseBot: (botId: string) =>
+      empty(client.DELETE('/api/v1/bots/{botId}/owner', { params: { path: { botId } } })),
+    deleteBot: (botId: string, body: Schema['BotDeletion']) =>
+      empty(client.DELETE('/api/v1/bots/{botId}', { params: { path: { botId } }, body })),
+    uploadForBot: (botId: string, file: File, networkId: string) => {
+      const form = new FormData()
+      form.append('file', file)
+      return read(
+        client.POST('/api/v1/bots/{botId}/uploads', {
+          params: { path: { botId }, query: { networkId } },
+          body: { file },
+          bodySerializer: () => form,
+        }),
+      )
+    },
+    botOffers: () => read(client.GET('/api/v1/bot-offers')),
+    acceptBotOffer: (botId: string) =>
+      read(client.POST('/api/v1/bot-offers/{botId}/accept', { params: { path: { botId } } })),
+    declineBotOffer: (botId: string) =>
+      empty(client.DELETE('/api/v1/bot-offers/{botId}', { params: { path: { botId } } })),
+    administrationBots: () => read(client.GET('/api/v1/administration/bots')),
+    administrationAssignBotOwner: (body: Schema['BotAssignment']) =>
+      read(client.POST('/api/v1/administration/bots', { body })),
+    administrationRemoveBotOwner: (botId: string, reason?: string) =>
+      empty(
+        client.DELETE('/api/v1/administration/bots/{botId}/owner', {
+          params: { path: { botId }, query: { reason } },
+        }),
+      ),
     recentMessagesDeletion: (jobId: string) =>
       read(
         client.GET('/api/v1/recent-messages-deletions/{jobId}', { params: { path: { jobId } } }),

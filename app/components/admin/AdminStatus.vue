@@ -27,7 +27,7 @@ async function refresh() {
   }
 }
 const { full } = useTimeFormat()
-const { n, t } = useI18n()
+const { n, t, d } = useI18n()
 const $t = t
 const errorMessage = (value: unknown) => errorText(value, (key) => t(key))
 const count = (value: number) => n(value)
@@ -45,29 +45,8 @@ const formatUptime = (seconds: number) => {
     .join(' ')
 }
 
-const actions: Record<string, string> = {
-  'owner-grant': 'administration.madeOwner',
-  'owner-revoke': 'administration.removedOwner',
-  'message-delete': 'administration.deletedMessage',
-  'messages-delete-recent': 'administration.deletedRecentMessages',
-  'file-delete': 'administration.deletedFile',
-  'bot-mark': 'administration.markedBot',
-  'bot-unmark': 'administration.unmarkedBot',
-}
-/** Bot marks succeed only as “marked” or “unmarked”; refused or unconfirmed ones are attempts. */
-const botMarks = new Set(['bot-mark', 'bot-unmark'])
-/** Message deletions record how many were deleted; show that with the entry. */
-const deletions = new Set(['message-delete', 'messages-delete-recent'])
-/**
- * Deletions succeed only with an outcome that starts with “deleted” or “started”; anything else
- * (refused, unconfirmed, already deleted, failed) is shown as an attempt.
- */
-function auditFailed(event: { action: string; outcome: string }) {
-  if (deletions.has(event.action))
-    return !event.outcome.startsWith('deleted') && !event.outcome.startsWith('started')
-  if (botMarks.has(event.action)) return event.outcome !== 'marked' && event.outcome !== 'unmarked'
-  return event.outcome.startsWith('refused') || event.outcome === 'failed'
-}
+const auditDate = (iso: string) =>
+  d(new Date(iso), { year: 'numeric', month: 'short', day: 'numeric' })
 </script>
 <template>
   <div class="admin-page grid gap-7">
@@ -225,7 +204,7 @@ function auditFailed(event: { action: string; outcome: string }) {
         </SettingsDescription>
         <ul
           v-else
-          class="admin-audit list-none m-0 grid gap-1.5 rounded-lg bg-card p-3.5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] text-[13px] [&_li]:flex [&_li]:gap-2.5 [&_time]:shrink-0 [&_time]:w-[10ch] [&_time]:text-faint [&_time]:tabular-nums [&_small]:text-muted-foreground"
+          class="admin-audit list-none m-0 grid gap-1.5 rounded-lg bg-card p-3.5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] text-[13px] [&_li]:flex [&_li]:gap-2.5 [&_time]:shrink-0 [&_time]:w-[12ch] [&_time]:text-faint [&_time]:tabular-nums [&_small]:text-muted-foreground"
         >
           <li
             v-for="(event, index) in audit.data.value.items"
@@ -234,29 +213,9 @@ function auditFailed(event: { action: string; outcome: string }) {
             <time
               :datetime="event.at"
               :title="full(event.at)"
-              >{{ new Date(event.at).toLocaleDateString() }}</time
+              >{{ auditDate(event.at) }}</time
             >
-            <span
-              ><i18n-t
-                :keypath="
-                  auditFailed(event) ? 'administration.auditFailed' : 'administration.auditSuccess'
-                "
-                tag="span"
-              >
-                <template #actor
-                  ><strong>{{ event.actor }}</strong></template
-                >
-                <template #target
-                  ><strong>{{ event.target }}</strong></template
-                >
-                <template #action>{{
-                  actions[event.action] ? $t(actions[event.action]!) : event.action
-                }}</template>
-                <template #outcome>{{ event.outcome }}</template> </i18n-t
-              ><small v-if="deletions.has(event.action) && !auditFailed(event)">
-                ({{ event.outcome }})</small
-              ><small v-if="event.reason"> — {{ event.reason }}</small></span
-            >
+            <AuditLine :event="event" />
           </li>
         </ul>
       </SettingGroup>

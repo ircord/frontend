@@ -10,6 +10,8 @@ import {
   type SettingsAccess,
   type SettingsSectionId,
 } from '../../../shared/settings-index'
+import { useQuery } from '@pinia/colada'
+import { botsQuery } from '../../queries/bots'
 import { schemeFamilies, schemeFor } from '../../../shared/schemes'
 
 /**
@@ -19,6 +21,7 @@ import { schemeFamilies, schemeFor } from '../../../shared/schemes'
 const props = withDefaults(defineProps<{ initialTab?: string }>(), { initialTab: '' })
 const emit = defineEmits<{ close: []; addNetwork: []; editNetwork: [id: string] }>()
 const auth = useAuthStore()
+const chat = useChatStore()
 const media = useMediaStore()
 const notifications = useNotificationStore()
 const appearance = useAppearanceStore()
@@ -41,6 +44,12 @@ const $n = n
 const messages = useSettingsMessages()
 const { nativeDevice, notifications: platformNotifications } = usePlatform()
 
+/** The bots this account manages, for the search: a bot's own settings exist only with one. */
+const botList = useQuery({
+  ...botsQuery,
+  enabled: () => !!chat.data?.capabilities.bots,
+})
+const botLimit = computed(() => chat.data?.capabilities.bots?.maxBots ?? 0)
 const access = computed<SettingsAccess>(() => ({
   nativeDevice,
   emoteAdd: !!(media.instanceQuery.data?.canAdd ?? media.instanceQuery.data?.canManage),
@@ -51,6 +60,9 @@ const access = computed<SettingsAccess>(() => ({
   localSpeechOn: localSpeech.active.value,
   speechServiceOn: !localSpeech.active.value,
   passkeys: useAuthStore().passkeys,
+  bots: !!chat.data?.capabilities.bots,
+  hasBots: !!botList.data.value?.items.length,
+  canAddBot: !botLimit.value || (botList.data.value?.items.length ?? 0) < botLimit.value,
 }))
 
 /** A part of a section that was once its own section (Read aloud). */
@@ -65,7 +77,9 @@ const listed = (id: SettingsSectionId) =>
   (nativeDevice || id !== 'device') &&
   !(keyboardless.value && id === 'shortcuts') &&
   // Encryption is an experimental server feature: listed only where the server offers it.
-  (id !== 'encryption' || e2ee.enabled)
+  (id !== 'encryption' || e2ee.enabled) &&
+  // Bots are listed only where the server lets accounts manage them.
+  (id !== 'bots' || access.value.bots)
 const allGroups = settingsGroups.map((group) => ({
   ...group,
   headingId: useId(),
@@ -77,7 +91,6 @@ const groups = computed(() =>
     .filter((group) => group.sections.length),
 )
 /** On phones a few list entries show their current value: what you'd open the section to see. */
-const chat = useChatStore()
 const themes = useThemesStore()
 const levelLabels = {
   all: 'workspaceUi.menus.allMessages',
@@ -439,6 +452,7 @@ function keydown(event: KeyboardEvent) {
             'NotificationSettings',
             'EmoteSettings',
             'AccountSettings',
+            'BotSettings',
           ]"
         >
           <AppearanceSettings v-if="tab === 'appearance'" />
@@ -462,6 +476,7 @@ function keydown(event: KeyboardEvent) {
           <EncryptionSettings v-else-if="tab === 'encryption'" />
           <EmoteSettings v-else-if="tab === 'emotes'" />
           <NotificationDevice v-else-if="nativeDevice && tab === 'device'" />
+          <BotSettings v-else-if="tab === 'bots'" />
           <div
             v-else-if="tab === 'account'"
             class="contents"

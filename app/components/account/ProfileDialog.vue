@@ -111,6 +111,16 @@ const whois = useQuery(() => ({
   enabled: !!chat.networkId && !!member.value?.nick,
   staleTime: 60_000,
 }))
+/** The account that manages this bot, when the card is a bot's. */
+const manager = computed(() => whois.data.value?.managedBy)
+const actions = useWorkspaceActions()
+/** Opens the owner's card in place of this one. They may share no channel with us, so add them first. */
+function openManager() {
+  const owner = manager.value?.member
+  if (!owner) return
+  chat.adoptMember(owner)
+  actions.profile(owner.id)
+}
 /** What the server says, as label and value rows; long values wrap under their label. */
 const serverRows = computed(() => {
   const w = whois.data.value
@@ -413,7 +423,7 @@ function closeOnChannel(event: MouseEvent) {
           </div>
         </section>
         <dl
-          v-if="details.length"
+          v-if="details.length || manager"
           class="stat-strip mt-4"
         >
           <div
@@ -422,6 +432,23 @@ function closeOnChannel(event: MouseEvent) {
           >
             <dt>{{ row.label }}</dt>
             <dd>{{ row.value }}</dd>
+          </div>
+          <div
+            v-if="manager"
+            data-profile-managed-by
+          >
+            <dt>{{ $t('profileDialog.managedBy') }}</dt>
+            <dd>
+              <button
+                v-if="manager.member"
+                type="button"
+                class="cursor-pointer border-0 bg-transparent p-0 text-inherit font-[650] underline"
+                @click="openManager"
+              >
+                {{ manager.member.displayName || manager.member.nick }}
+              </button>
+              <template v-else>@{{ manager.username }}</template>
+            </dd>
           </div>
         </dl>
         <!-- WHOIS, asked when the card opens. -->

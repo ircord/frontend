@@ -224,7 +224,9 @@ function cancel() {
         <div class="grid gap-2 w-full">
           <UiButton
             class="w-full"
-            :variant="action === 'delete-account' ? 'destructive' : undefined"
+            :variant="
+              action === 'delete-account' || action === 'bot-delete' ? 'destructive' : undefined
+            "
             :disabled="state === 'working' || !ready"
             data-desktop-confirm-action
             @click="confirm"
