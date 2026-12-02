@@ -2,6 +2,7 @@
 import { useQuery } from '@pinia/colada'
 import { administrationAuditQuery, administrationStatusQuery } from '../../queries/administration'
 import { errorText } from '../../utils/api'
+import { auditLabelKey, verbFirstActions } from '../../utils/audit'
 import { formatOverviewBytes } from '../../../shared/utils/bytes'
 
 /**
@@ -45,14 +46,9 @@ const formatUptime = (seconds: number) => {
     .join(' ')
 }
 
-const actions: Record<string, string> = {
-  'owner-grant': 'administration.madeOwner',
-  'owner-revoke': 'administration.removedOwner',
-  'message-delete': 'administration.deletedMessage',
-  'messages-delete-recent': 'administration.deletedRecentMessages',
-  'file-delete': 'administration.deletedFile',
-  'bot-mark': 'administration.markedBot',
-  'bot-unmark': 'administration.unmarkedBot',
+const actionLabel = (event: { action: string; outcome: string }) => {
+  const key = auditLabelKey(event)
+  return key ? t(key) : event.action
 }
 /** Bot marks succeed only as “marked” or “unmarked”; refused or unconfirmed ones are attempts. */
 const botMarks = new Set(['bot-mark', 'bot-unmark'])
@@ -239,7 +235,13 @@ function auditFailed(event: { action: string; outcome: string }) {
             <span
               ><i18n-t
                 :keypath="
-                  auditFailed(event) ? 'administration.auditFailed' : 'administration.auditSuccess'
+                  verbFirstActions.has(event.action)
+                    ? auditFailed(event)
+                      ? 'administration.auditBotFailed'
+                      : 'administration.auditBotSuccess'
+                    : auditFailed(event)
+                      ? 'administration.auditFailed'
+                      : 'administration.auditSuccess'
                 "
                 tag="span"
               >
@@ -249,9 +251,7 @@ function auditFailed(event: { action: string; outcome: string }) {
                 <template #target
                   ><strong>{{ event.target }}</strong></template
                 >
-                <template #action>{{
-                  actions[event.action] ? $t(actions[event.action]!) : event.action
-                }}</template>
+                <template #action>{{ actionLabel(event) }}</template>
                 <template #outcome>{{ event.outcome }}</template> </i18n-t
               ><small v-if="deletions.has(event.action) && !auditFailed(event)">
                 ({{ event.outcome }})</small

@@ -12,8 +12,10 @@ import {
 } from '../../../shared/utils/default-avatars'
 import { mergeProfileFields, profileChanges, type ProfileFields } from './profile-draft'
 import type { Member } from '../../../shared/types/chat'
-const props = defineProps<{ networkId: string }>()
-const chat = useChatStore()
+import type { ProfileSubject } from '../../composables/account/useProfileSubject'
+/** Your own profile on `networkId`, or whatever profile the `subject` stands for (a bot's). */
+const props = defineProps<{ networkId?: string; subject?: ProfileSubject }>()
+const subject = props.subject ?? useOwnProfileSubject(props.networkId!)
 const instanceOrigin = useInstanceOrigin()
 const appearance = useAppearanceStore()
 const nameStyle = useNameStyle()
@@ -21,17 +23,16 @@ const { t, n, locale } = useI18n()
 const $t = t
 const error = ref('')
 const saved = ref(false)
-const network = computed(() => chat.data?.networks.find((item) => item.id === props.networkId))
-const user = computed(() => chat.selfFor(props.networkId))
+const user = subject.member
 const saving = ref(false)
-const ready = ref(!!network.value?.profile)
+const ready = ref(!!subject.member.value)
 const loadingProfile = ref(false)
 /** Only a name the user chose; blank means the network nickname or real name shows. */
 const explicitName = computed(() => explicitDisplayName(user.value))
 const name = ref(explicitName.value)
 /** What others see while no profile name is set (also while clearing a saved one). */
 const fallbackName = computed(() =>
-  fallbackDisplayName(user.value, network.value?.nick, network.value?.realname),
+  fallbackDisplayName(user.value, subject.fallbackNick.value, subject.fallbackRealname.value),
 )
 const bio = ref(user.value?.bio ?? '')
 const colorMode = ref(user.value?.nameColor ? 'custom' : 'automatic')
@@ -92,7 +93,7 @@ onMounted(async () => {
   if (ready.value) return
   loadingProfile.value = true
   try {
-    const member = await chat.loadNetworkProfile(props.networkId)
+    const member = await subject.load()
     syncProfile(member)
     ready.value = true
   } catch (cause) {
@@ -194,15 +195,12 @@ async function saveProfile() {
   const submittedAvatar = avatarDataUrl.value
   const submittedDefault = defaultChoice.value
   try {
-    const member = await chat.networkProfile.mutateAsync({
-      id: props.networkId,
-      input: {
-        ...changes,
-        ...(avatarDataUrl.value !== undefined ? { avatarDataUrl: avatarDataUrl.value } : {}),
-        ...(defaultChoice.value
-          ? { avatarUrl: defaultAvatarUrl(defaultChoice.value, instanceOrigin()) }
-          : {}),
-      },
+    const member = await subject.save({
+      ...changes,
+      ...(avatarDataUrl.value !== undefined ? { avatarDataUrl: avatarDataUrl.value } : {}),
+      ...(defaultChoice.value
+        ? { avatarUrl: defaultAvatarUrl(defaultChoice.value, instanceOrigin()) }
+        : {}),
     })
     syncProfile(member, true)
     if (avatarDataUrl.value === submittedAvatar) avatarDataUrl.value = undefined
@@ -232,8 +230,16 @@ async function saveProfile() {
       class="profile-form"
       @submit.prevent="saveProfile"
     >
-      <SettingsSubtitle>{{ $t('profile.forServer', { server: network?.name }) }}</SettingsSubtitle>
-      <FieldHint>{{ $t('profile.serverHelp') }}</FieldHint>
+      <template v-if="subject.serverName.value">
+        <SettingsSubtitle>{{
+          $t('profile.forServer', { server: subject.serverName.value })
+        }}</SettingsSubtitle>
+        <FieldHint>{{ $t('profile.serverHelp') }}</FieldHint>
+      </template>
+      <template v-else>
+        <SettingsSubtitle>{{ $t('bots.profile.title') }}</SettingsSubtitle>
+        <FieldHint>{{ $t('bots.profile.help') }}</FieldHint>
+      </template>
       <div class="profile-identity flex items-start gap-5 mt-4 mr-0 mb-5 ml-0">
         <div
           data-setting="profile-image"
@@ -312,9 +318,11 @@ async function saveProfile() {
                     >{{ previewMember?.displayName }}</strong
                   ></template
                 >
-                <template #nick>{{ network?.nick ?? user?.nick }}</template>
+                <template #nick>{{ subject.fallbackNick.value ?? user?.nick }}</template>
               </i18n-t>
-              <template v-if="!name.trim()">{{ $t('profile.leaveBlank') }}</template>
+              <template v-if="!name.trim()">{{
+                subject.serverName.value ? $t('profile.leaveBlank') : $t('bots.profile.leaveBlank')
+              }}</template>
             </template>
           </AppField>
         </div>

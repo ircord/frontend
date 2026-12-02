@@ -1,5 +1,6 @@
 <script setup vapor lang="ts">
 import type { Member } from '../../../shared/types/chat'
+import type { ProfileSubject } from '../../composables/account/useProfileSubject'
 import {
   avatarFrames,
   isAvatarFrame,
@@ -14,11 +15,11 @@ import { fieldChanges, mergeFields } from './profile-draft'
  * with other people (status, headline, pronouns, where and when they are, what they like, and
  * how the card looks). Saved together with one button, like the fields above.
  */
-const props = defineProps<{ networkId: string }>()
-const chat = useChatStore()
+const props = defineProps<{ networkId?: string; subject?: ProfileSubject }>()
+const subject = props.subject ?? useOwnProfileSubject(props.networkId!)
 const { t, locale } = useI18n()
 const $t = t
-const user = computed(() => chat.selfFor(props.networkId))
+const user = subject.member
 
 type Details = {
   statusEmoji: string
@@ -115,7 +116,7 @@ async function upload(field: 'bannerUrl' | 'profileBackgroundUrl', event: Event)
   error.value = ''
   uploading.value = field
   try {
-    const uploaded = await apiClient().upload(file, props.networkId)
+    const uploaded = await subject.upload(file)
     draft[field] = uploaded.url
   } catch (e) {
     error.value = errorText(e, (key) => t(key))
@@ -137,7 +138,7 @@ async function save() {
   error.value = ''
   saving.value = true
   try {
-    const member = await chat.networkProfile.mutateAsync({ id: props.networkId, input })
+    const member = await subject.save(input)
     baseline.value = fields(member)
     Object.assign(draft, fields(member))
     clearAfter.value = 'keep'

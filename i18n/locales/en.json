@@ -384,6 +384,7 @@
     "languages": "Languages",
     "interests": "Interests",
     "operator": "Operator",
+    "managedBy": "Managed by",
     "device": { "phone": "On phone", "tablet": "On tablet" },
     "channels": "Channels",
     "sharedChannels": "Channels you share",
@@ -521,8 +522,43 @@
     "deletedFile": "uploaded file deleted",
     "markedBot": "marked as a bot",
     "unmarkedBot": "bot mark removed",
+    "linkedBot": "linked bot",
+    "assignedBotOwner": "assigned the owner of bot",
+    "unlinkedBot": "removed the owner of bot",
+    "handedOverBot": "handed over bot",
+    "offeredBot": "offered bot",
+    "cancelledBotOffer": "cancelled the offer of bot",
+    "declinedBotOffer": "declined the offer of bot",
+    "changedBotProfile": "changed the profile of bot",
+    "changedBotPassword": "changed the password of bot",
+    "startedBotPasswordChange": "started a password change for bot",
+    "deletedBot": "deleted bot",
     "auditSuccess": "{actor} {target} {action}",
-    "auditFailed": "{actor} tried: {target} {action} ({outcome})"
+    "auditFailed": "{actor} tried: {target} {action} ({outcome})",
+    "auditBotSuccess": "{actor} {action} {target}",
+    "auditBotFailed": "{actor} tried: {action} {target} ({outcome})",
+    "bots": "Bots",
+    "botsHelp": "Each bot has one owner. You can assign an owner without the bot's password. An account that is signed in or has a passkey cannot become a bot here. The person who uses it can add it with its password.",
+    "botUsername": "Bot username",
+    "botOwnerUsername": "Owner username",
+    "assignBotOwner": "Assign owner",
+    "botOwnerAssigned": "{owner} now manages {bot}.",
+    "botOwnerRemoved": "{bot} has no owner now.",
+    "noBots": "No account manages a bot.",
+    "changeBotOwner": "Change owner",
+    "changeBotOwnerTitle": "Change the owner of {bot}",
+    "changeBotOwnerLabel": "Username of the new owner",
+    "removeBotOwner": "Remove owner",
+    "removeBotOwnerTitle": "Remove the owner of {bot}?",
+    "removeBotOwnerBody": "{bot} becomes a normal account. The server removes it after 90 days without a sign-in, unless someone adds it again.",
+    "botOwner": "Owner: {owner}",
+    "botSource": {
+      "password": "Added with the password",
+      "handover": "Handed over",
+      "admin": "Assigned by {by}",
+      "adminUnknown": "Assigned by a server owner"
+    },
+    "botOffered": "Offered to {to}"
   },
   "messageEdit": {
     "edited": "Edited",
@@ -737,6 +773,72 @@
     "useCurrentPassword": "Use your current password",
     "usePasskey": "Use a passkey"
   },
+  "bots": {
+    "intro": "A bot is an account that a program uses. Add a bot here to manage it from your own account.",
+    "empty": "You do not manage a bot.",
+    "select": "Bot",
+    "connected": "Connected",
+    "notConnected": "Not connected",
+    "noConnection": "This bot has no connection to the server. Its profile cannot be changed.",
+    "owner": "Owner",
+    "profile": {
+      "title": "Bot profile",
+      "help": "People see these details on the bot's profile.",
+      "leaveBlank": " · Leave blank to use the bot's username"
+    },
+    "add": {
+      "title": "Add a bot",
+      "username": "Bot username",
+      "password": "Bot password",
+      "hint": "Enter the bot's current password. This shows that the bot is yours. You do not need it again.",
+      "hintCreate": "If no account has this name, IRCord creates it with this password.",
+      "submit": "Add bot",
+      "added": "You now manage {name}.",
+      "limit": "You manage the most bots one account can. Stop managing a bot to add another."
+    },
+    "password": {
+      "title": "Password",
+      "yours": "Your password",
+      "new": "New bot password",
+      "hint": "The bot's program needs the new password when it connects again. The bot is signed out of IRCord, and its passkeys are removed.",
+      "submit": "Change bot password",
+      "saved": "The bot's password is changed.",
+      "pending": "The change is not complete. IRCord tries again."
+    },
+    "handover": {
+      "title": "Hand over",
+      "username": "Username of the new owner",
+      "hint": "The other person must accept. Then they manage the bot, and you do not.",
+      "submit": "Offer bot",
+      "confirmTitle": "Hand {name} over to {to}?",
+      "confirmBody": "When {to} accepts, you can no longer manage {name}.",
+      "offered": "Offered to {to}.",
+      "pending": "Offered to {to}. They can accept until {date}.",
+      "cancel": "Cancel offer"
+    },
+    "offers": {
+      "title": "Offers to you",
+      "text": "{from} wants to hand {name} over to you.",
+      "until": "Open until {date}.",
+      "accept": "Accept",
+      "decline": "Decline",
+      "accepted": "You now manage {name}. Set a new password for it."
+    },
+    "activity": {
+      "title": "Activity",
+      "empty": "Nobody changed this bot yet."
+    },
+    "release": {
+      "action": "Stop managing",
+      "title": "Stop managing {name}?",
+      "body": "{name} will have nobody who manages it. It stays a normal account, and the server removes it after 90 days without a sign-in. You can add it again with its password."
+    },
+    "delete": {
+      "action": "Delete bot",
+      "title": "Delete {name}?",
+      "body": "This deletes the account on this server and on the IRC server. Nobody can register the name again."
+    }
+  },
   "desktopSignIn": {
     "approve": "Sign in to the desktop app",
     "body": "The IRCord desktop app asks to sign in as {username}.",
@@ -757,7 +859,10 @@
     "title": "Confirm for the desktop app",
     "body": {
       "password": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can change your password.",
-      "delete-account": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can delete your account. Deleting the account cannot be undone."
+      "delete-account": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can delete your account. Deleting the account cannot be undone.",
+      "bot-password": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can change the password of a bot you manage.",
+      "bot-handover": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can offer a bot you manage to another account.",
+      "bot-delete": "You are signed in here as {username}. The IRCord desktop app asks you to confirm with a passkey so that it can delete a bot you manage. Deleting the bot cannot be undone."
     },
     "action": "Confirm with a passkey",
     "done": "Confirmed. Return to the desktop app to finish. You can close this tab.",
@@ -1524,6 +1629,7 @@
       "about": "About",
       "account": "Account",
       "appearance": "Appearance",
+      "bots": "Bots",
       "device": "Device",
       "emotes": "Emotes",
       "encryption": "Encryption",
@@ -1897,6 +2003,21 @@
         "label": "Send a test notification",
         "title": "Send test",
         "unavailable": "Choose Push on the web or While open in IRCord Desktop to send a test."
+      },
+      "bots-add": {
+        "description": "Add a bot with its password to manage it from your account.",
+        "keywords": ["bot", "link", "owner", "manage", "program"],
+        "label": "Add a bot"
+      },
+      "bots-handover": {
+        "description": "Offer a bot you manage to another account.",
+        "keywords": ["bot", "transfer", "give", "owner", "offer"],
+        "label": "Hand over a bot"
+      },
+      "bots-password": {
+        "description": "Set a new password for a bot you manage.",
+        "keywords": ["bot", "reset", "security", "login"],
+        "label": "Change a bot's password"
       },
       "password": {
         "group": "Password",

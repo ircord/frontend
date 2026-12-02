@@ -854,6 +854,16 @@ export const useChatStore = defineStore('chat', () => {
     })
   }
 
+  /**
+   * Adds a person the server told us about (a bot's owner, who may share no channel with us), so
+   * their profile card can open. A member we already have is left alone: live data wins.
+   */
+  function adoptMember(found: Member) {
+    if (member(found.id)) return
+    queueMemberUpdate(found)
+    flushMembers()
+  }
+
   function refreshEmotes(version: number) {
     const loaded = queryCache.getQueryData<{ version: number }>(['emoji', 'instance'])
     if (loaded && loaded.version !== version)
@@ -2697,6 +2707,7 @@ export const useChatStore = defineStore('chat', () => {
     // thousands of times per update in big channels. Callers still write chat.member(id).
     activeMemberIds,
     member: computed(() => member),
+    adoptMember,
     memberByNick: computed(() => memberByNick),
     recipientFor,
     directPartner: computed(() => directPartner),

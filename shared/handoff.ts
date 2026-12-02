@@ -63,7 +63,13 @@ export function unlockRequest(query: Record<string, unknown>) {
 }
 
 /** What a desktop app can ask the confirm page to confirm with a passkey. */
-export const confirmActions = ['password', 'delete-account'] as const
+export const confirmActions = [
+  'password',
+  'delete-account',
+  'bot-password',
+  'bot-handover',
+  'bot-delete',
+] as const
 export type ConfirmAction = (typeof confirmActions)[number]
 
 /**

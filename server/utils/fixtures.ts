@@ -171,6 +171,7 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
         types: ['image/*', 'video/mp4', 'text/plain', 'application/pdf'],
       },
       themes: { customCss: true },
+      bots: { canCreate: true, maxBots: 20 },
     },
     user: members[0]!,
     members,
