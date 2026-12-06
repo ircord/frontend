@@ -1,7 +1,9 @@
 <script setup vapor lang="ts">
 import {
+  emptyFilters,
   filterChips,
   filterKeys,
+  MAX_CHANNEL_TAGS,
   searchHasKinds,
   withChip,
   withoutChip,
@@ -13,8 +15,9 @@ import {
 import type { TagChip, TagKey, TagSuggestion } from '../shared/TagQueryField.vue'
 
 /**
- * Message search's field: `from:`, `mentions:`, `in:`, `has:`, the date keys and `author:` as
- * chips in a TagQueryField, with people, conversations and content types to choose from.
+ * Message search's field: `from:`, `mentions:`, `in:`, `channel-tag:`, `has:`, the date keys and
+ * `author:` as chips in a TagQueryField, with people, conversations, channel tags and content
+ * types to choose from.
  * Focused and empty, it can also offer the filters and recent searches.
  */
 const props = withDefaults(
@@ -42,16 +45,22 @@ const labels = useSearchFilters()
 const chat = useChatStore()
 const field = ref<{ focus: () => void; start: (key: string) => void } | null>(null)
 
-// The main filters are in the idle menu; before:, after: and author: work when typed.
+// The main filters are in the idle menu; before:, after:, author: and channel-tag: work when typed.
 const shortlist: string[] = ['from', 'mentions', 'in', 'has', 'on']
+const channelTags = useChannelTags()
+/** `channel-tag` names its messages `channelTag…`. */
+const messageKey = (key: string) =>
+  key.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())
 const keys = computed<TagKey[]>(() =>
   filterKeys
     .filter((k) => !props.exclude.includes(k.key))
+    // Channel tags work only when the server offers some.
+    .filter((k) => k.key !== 'channel-tag' || channelTags.tags.value.length > 0)
     .map((k) => ({
       key: k.key,
       icon: k.icon,
-      label: t(`collectionsUi.search.${k.key}Label`),
-      hint: t(`collectionsUi.search.${k.key}Hint`),
+      label: t(`collectionsUi.search.${messageKey(k.key)}Label`),
+      hint: t(`collectionsUi.search.${messageKey(k.key)}Hint`),
       date: k.key === 'before' || k.key === 'after' || k.key === 'on',
       menu: shortlist.includes(k.key),
     })),
@@ -98,6 +107,22 @@ function suggest(key: string, q: string): TagSuggestion[] {
           icon: c.party ? 'users' : c.kind === 'channel' ? 'hash' : 'message',
           value: c.id,
         }))
+    case 'channel-tag': {
+      const chosen = filters.value.channelTags ?? []
+      if (chosen.length >= MAX_CHANNEL_TAGS) return []
+      return channelTags.tags.value
+        .filter(
+          (tag) =>
+            !chosen.includes(tag.id) &&
+            (!q || channelTags.tagName(tag.id).toLowerCase().includes(q)),
+        )
+        .map((tag) => ({
+          id: `channel-tag-${tag.id}`,
+          label: channelTags.tagName(tag.id),
+          icon: 'tag',
+          value: tag.id,
+        }))
+    }
     case 'has':
       return searchHasKinds
         .filter(
@@ -145,7 +170,7 @@ defineExpose({
     :more-hint="t('collectionsUi.search.moreFiltersHint')"
     @add="add"
     @remove="remove"
-    @clear="filters = { from: [], mentions: [], in: [], has: [] }"
+    @clear="filters = emptyFilters()"
     @keydown="emit('keydown', $event)"
     @more="emit('more')"
   >

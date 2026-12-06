@@ -16,6 +16,7 @@ import {
   type PartyFences,
 } from '../../shared/offline'
 import { compareMessages } from '../../shared/utils/message-page'
+import { wireConversation } from '../../shared/utils/conversation'
 import { boundaryMessage } from '../../shared/utils/history-cursor'
 import { matchesSearch, searchTokens, type SearchFilters } from '../../shared/utils/search-filter'
 
@@ -398,17 +399,21 @@ async function search(text: string, filters: SearchFilters, cursor?: string, lim
       !conversations.has(row.conversationId) ||
       message.deleted ||
       !['message', 'action', 'notice'].includes(message.kind) ||
-      !matchesSearch(message, text, filters, (id) => members.get(id))
+      !matchesSearch(
+        message,
+        text,
+        filters,
+        (id) => members.get(id),
+        (id) => conversations.get(id),
+      )
     )
       continue
     const conversation = conversations.get(row.conversationId)!
     items.push({
       message,
       conversation: {
-        ...conversation,
+        ...wireConversation(conversation),
         joined: conversation.joined ?? false,
-        memberModes: conversation.memberModes ?? {},
-        modes: conversation.modes ?? '',
       },
     })
     if (items.length > limit) break

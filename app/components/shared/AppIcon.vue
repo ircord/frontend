@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import {
   Hash,
+  Tag,
   Video,
   MessageCircle,
   Settings2,
@@ -138,6 +139,7 @@ const icons: Record<string, unknown> = {
   send: ArrowUp,
   smile: Smile,
   attachment: Paperclip,
+  tag: Tag,
   reply: Reply,
   more: MoreHorizontal,
   users: Users,

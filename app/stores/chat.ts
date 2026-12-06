@@ -72,6 +72,8 @@ import {
   linksMessage,
   linksClassificationOverrides,
   linkSourceKey,
+  viewsAffected,
+  viewsChanged,
 } from '../queries/links'
 import {
   mergeMessagePage,
@@ -975,17 +977,14 @@ export const useChatStore = defineStore('chat', () => {
       case 'conversation.updated': {
         const previous = data.value?.conversations.find((c) => c.id === event.data.id)
         putConversation(event.data)
-        if (
-          event.data.kind === 'channel' &&
-          (!event.data.channelSettings ||
-            previous?.channelSettings?.nsfw !== event.data.channelSettings?.nsfw)
-        ) {
+        // Classification and participation decide what server-wide views list: reload them.
+        if (event.data.kind === 'channel' && viewsAffected(previous, event.data)) {
           if (!event.data.channelSettings)
             linksClassificationOverrides.set(
               linkSourceKey(event.data.networkId, event.data.id),
               undefined,
             )
-          linksChanged(queryCache)
+          viewsChanged(queryCache)
         }
         // Reading a conversation (here or on another device) reads its inbox items.
         if (previous && event.data.unreadFrom !== previous.unreadFrom) inboxChanged(queryCache)
@@ -1092,7 +1091,8 @@ export const useChatStore = defineStore('chat', () => {
       case 'conversation.removed':
         leaveRemoved((c) => c.id === event.data.id)
         inboxChanged(queryCache)
-        linksChanged(queryCache)
+        // Its content and its channel tags leave every view.
+        viewsChanged(queryCache)
         break
       case 'party.updated':
         putParty(event.data)
@@ -1106,7 +1106,7 @@ export const useChatStore = defineStore('chat', () => {
         void queryCache.invalidateQueries({ key: ['saved', 'ids'] }).catch(() => {})
         savedChanged(queryCache)
         inboxChanged(queryCache)
-        linksChanged(queryCache)
+        viewsChanged(queryCache)
         break
       case 'saved.added':
         putSavedRef(queryCache, event.data)
@@ -2239,12 +2239,14 @@ export const useChatStore = defineStore('chat', () => {
           notifications: changes.notifications ?? current.notifications,
           groupMentions: changes.groupMentions ?? current.groupMentions,
           nsfw: changes.nsfw ?? current.nsfw,
+          tags: changes.tags ?? current.tags,
+          serverViews: changes.serverViews ?? current.serverViews,
         },
       })
     },
     onSuccess: (c) => {
       if (data.value?.demo) putConversation(c)
-      linksChanged(queryCache)
+      viewsChanged(queryCache)
     },
     onError: (error, { c }) => {
       if (data.value?.demo) putConversation(c)

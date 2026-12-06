@@ -1444,6 +1444,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channel-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List channel tags
+         * @description The server's channel tag list. Channel operators choose their channel's tags from it. For each tag, lists your joined channels that have it, for building tag filters and counts.
+         */
+        get: operations["list-channel-tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/{clientId}": {
         parameters: {
             query?: never;
@@ -1615,7 +1635,7 @@ export interface paths {
         get?: never;
         /**
          * Change channel-wide settings
-         * @description Changes shared notifications, group mentions and sensitive-content classification. Needs channel operator status or higher; every joined IRCord member receives the new values.
+         * @description Changes shared notifications, group mentions, sensitive-content classification, channel tags and participation in server-wide views. Fields the request omits keep their value. Needs channel operator status or higher; every joined IRCord member receives the new values.
          */
         put: operations["update-channel-settings"];
         post?: never;
@@ -4212,6 +4232,8 @@ export interface components {
             nsfw: boolean;
             /** @enum {string} */
             state: "everyone" | "suggested" | "listed";
+            /** @description Channel tags its operators chose from the server's tag list */
+            tags: string[];
             topic?: string;
         };
         ChannelGuideEntry: {
@@ -4368,6 +4390,13 @@ export interface components {
             notifications: "default" | "all" | "mentions" | "none";
             /** @description Links from this channel contain sensitive content; false by default. */
             nsfw: boolean;
+            /**
+             * @description Whether the channel takes part in server-wide views. auto (default) takes part unless the channel is secret, private, invite-only or has a key; include and exclude override that.
+             * @enum {string}
+             */
+            serverViews: "auto" | "include" | "exclude";
+            /** @description Channel tags from the server's tag list (GET /api/v1/channel-tags): what the channel contributes to server-wide views, such as news or gallery. */
+            tags: string[];
             /** Format: date-time */
             updatedAt?: string;
             /** @description IRC nick of the operator who last changed these settings. */
@@ -4385,11 +4414,36 @@ export interface components {
             /** @enum {string} */
             notifications?: "default" | "all" | "mentions" | "none";
             nsfw?: boolean;
+            /** @enum {string} */
+            serverViews?: "auto" | "include" | "exclude";
+            /** @description Replaces the channel's tags with tags from GET /api/v1/channel-tags; an empty list removes them. An unknown tag rejects the request with 422. */
+            tags?: string[];
+        };
+        ChannelTagList: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ChannelTagList.json
+             */
+            readonly $schema?: string;
+            tags: components["schemas"]["ChannelTagUse"][];
+        };
+        ChannelTagUse: {
+            /** @description The tag ships with IRCord and has a fixed meaning. */
+            builtIn: boolean;
+            /** @description Your joined channels with this tag. Channels you are not in are never listed. */
+            conversationIds: string[];
+            /** @description Stable tag ID. Clients translate the names of built-in tags. */
+            id: string;
         };
         ClientEvent: components["schemas"]["SessionResume"] | components["schemas"]["TypingCommand"];
         ClientPreferences: {
             askBeforeEmbeds?: boolean;
             channelGuideSeen?: boolean;
+            /** @description Stored filters of each server-wide view, keyed by view name such as links, gallery or news. The channel selection is not stored. */
+            contentViews?: {
+                [key: string]: components["schemas"]["ContentView"];
+            };
             /** @enum {string} */
             events?: "show" | "collapse" | "hide";
             /** @description Network IDs mapped to PNG, JPEG or WebP data URLs up to 64 KiB each. */
@@ -4568,6 +4622,12 @@ export interface components {
             /** @enum {integer} */
             v: 1;
         };
+        ContentView: {
+            /** @description Channel tag IDs the view filters by */
+            channelTags?: string[] | null;
+            /** @description The view's Include NSFW switch; off by default */
+            includeNsfw?: boolean;
+        };
         Conversation: {
             /**
              * Format: uri
@@ -4580,6 +4640,8 @@ export interface components {
             createdAt?: string;
             favorite: boolean;
             id: string;
+            /** @description The channel takes part in your server-wide views: you are joined, its shared settings are known, and its serverViews setting is include, or auto while the channel is neither secret, private, invite-only nor keyed. Unknown channel modes count as hidden. After a server restart it stays false until the channel is joined again. Always false for direct messages. */
+            readonly inServerViews: boolean;
             joined: boolean;
             /** @description Who kicked you from this channel and why; cleared when you join it again. IRCord doesn't rejoin a channel you were kicked from. */
             kicked?: components["schemas"]["Kick"];
@@ -20205,6 +20267,134 @@ export interface operations {
             };
         };
     };
+    "list-channel-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelTagList"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request failed; see the problem detail. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-api-v1-commands-by-client-id": {
         parameters: {
             query?: never;
@@ -31920,6 +32110,12 @@ export interface operations {
                 until?: string;
                 cursor?: string;
                 limit?: number;
+                /** @description all (default) keeps every conversation; server keeps only channels that take part in your server-wide views (see inServerViews) */
+                scope?: "all" | "server";
+                /** @description Keep your joined channels that have one of these channel tags (repeat the parameter for several). An unknown tag rejects the request with 422. */
+                channelTag?: string[] | null;
+                /** @description exclude drops channels marked NSFW and channels whose classification is unknown. Defaults to exclude with scope=server and to include otherwise. */
+                sensitive?: "include" | "exclude";
             };
             header?: never;
             path?: never;
@@ -38885,6 +39081,12 @@ export interface operations {
                 limit?: number;
                 /** @description Search retained messages or request a bounded upstream search. */
                 source?: "retained" | "upstream";
+                /** @description all (default) keeps every conversation; server keeps only channels that take part in your server-wide views (see inServerViews) */
+                scope?: "all" | "server";
+                /** @description Keep your joined channels that have one of these channel tags (repeat the parameter for several). An unknown tag rejects the request with 422. */
+                channelTag?: string[] | null;
+                /** @description exclude drops channels marked NSFW and channels whose classification is unknown. Defaults to exclude with scope=server and to include otherwise. */
+                sensitive?: "include" | "exclude";
             };
             header?: never;
             path?: never;

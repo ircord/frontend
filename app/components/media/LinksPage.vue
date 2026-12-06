@@ -21,12 +21,18 @@ import {
   type LinkFilter,
 } from '../../queries/links'
 import { useCursorPages } from '../../composables/shared/useCursorPages'
+import { defaultContentView, type ContentView } from '../../../shared/preferences'
+import { hasChannelTag, MAX_CHANNEL_TAGS } from '../../../shared/utils/search-filter'
 
 /**
  * Links posted in your channels, grouped by what they point to and newest first: the channel
- * you opened it from, channels you choose, or every channel, narrowed by type, network, host and
- * the days they were posted. Built from your own history on the server, so
- * a card only ever names posts you can read; nothing is fetched to build it.
+ * you opened it from, channels you choose, or your server-wide channels, narrowed by channel
+ * tag, type, network, host and the days they were posted. Built from your own history on the
+ * server, so a card only ever names posts you can read; nothing is fetched to build it.
+ *
+ * Without chosen channels this is the server-wide view: secret, private and invite-only channels
+ * stay out unless their operators include them, and NSFW channels stay out until Include NSFW
+ * is on. Its channel tags and Include NSFW are stored with your preferences.
  */
 const props = defineProps<{ conversationId?: string }>()
 const emit = defineEmits<{ close: []; open: [source: LinkSource] }>()
@@ -62,6 +68,52 @@ watch(
   },
 )
 const picked = computed(() => chosen.value.filter((id) => channels.value.some((c) => c.id === id)))
+/** The server-wide view: no channels chosen. */
+const serverWide = computed(() => !picked.value.length)
+
+// Stored filters of the server-wide view. A channel's own view starts without tags.
+const preferences = usePreferencesStore()
+const stored = computed<ContentView>(
+  () => preferences.preferences.contentViews.links ?? defaultContentView,
+)
+function store(changes: Partial<ContentView>) {
+  preferences.update({
+    contentViews: {
+      ...preferences.preferences.contentViews,
+      links: { ...stored.value, ...changes },
+    },
+  })
+}
+const chosenTags = ref<string[]>(channel.value ? [] : [...stored.value.channelTags])
+watch(
+  () => props.conversationId,
+  () => (chosenTags.value = channel.value ? [] : [...stored.value.channelTags]),
+)
+// Preferences can arrive after the view opened, or change on another device.
+watch(
+  () => stored.value.channelTags,
+  (tags) => {
+    if (serverWide.value) chosenTags.value = [...tags]
+  },
+)
+function setTags(tags: string[]) {
+  chosenTags.value = tags
+  if (serverWide.value) store({ channelTags: tags })
+}
+const includeNsfw = computed(() => stored.value.includeNsfw)
+const { query: tagList, tags: serverTags, tagName, channelsWith } = useChannelTags()
+/** Tags the server still offers; while its list loads, the chosen ones as they are. */
+const activeTags = computed(() =>
+  tagList.data.value
+    ? chosenTags.value.filter((id) => serverTags.value.some((tag) => tag.id === id))
+    : tagList.error.value
+      ? []
+      : chosenTags.value,
+)
+/** No channel you're in has one of the chosen tags, so nothing can match. */
+const noTaggedChannel = computed(
+  () => !!tagList.data.value && !!activeTags.value.length && !channelsWith(activeTags.value).size,
+)
 const network = ref('')
 const kinds = ref<LinkKind[]>([])
 const query = ref('')
@@ -73,7 +125,7 @@ const debouncedHost = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
 /** What has been typed, without a filter token still being written (`type:im`). */
 const typed = computed(() =>
-  query.value.replace(/(^|\s)(?:in|network|type|host|since|until):\S*$/i, '').trim(),
+  query.value.replace(/(^|\s)(?:in|channel-tag|network|type|host|since|until):\S*$/i, '').trim(),
 )
 watch([typed, hostInput], ([q, host]) => {
   clearTimeout(timer)
@@ -102,7 +154,17 @@ const filter = computed<LinkFilter>(() => ({
   host: 'host' in hostFilter.value ? hostFilter.value.host : '',
   since: 'error' in range.value ? undefined : range.value.since,
   until: 'error' in range.value ? undefined : range.value.until,
+  channelTags: activeTags.value,
+  includeNsfw: serverWide.value && includeNsfw.value,
 }))
+/** Whether the view lists a channel's posts, as the server selects them (for the new-links offer). */
+function listed(id: string) {
+  const c = chat.data?.conversations.find((x) => x.id === id)
+  if (!c) return false
+  if (activeTags.value.length && !hasChannelTag(c, activeTags.value)) return false
+  if (!serverWide.value) return true
+  return !!c.inServerViews && (includeNsfw.value || c.channelSettings?.nsfw === false)
+}
 
 /** “#general” or “3 channels”, for the empty state. */
 const pickerLabel = computed(() =>
@@ -123,6 +185,7 @@ function clearFilters() {
   clearExtra()
   kinds.value = []
   network.value = ''
+  if (chosenTags.value.length) setTags([])
 }
 const first = useQuery(() => linksQuery(filter.value))
 
@@ -159,14 +222,16 @@ const { items, cursor, loadMore, loadingMore, moreError, reset } = useCursorPage
  * from the cache, which then refreshes), so the offer never covers links already listed.
  */
 const networkOf = (id: string) => chat.data?.conversations.find((c) => c.id === id)?.networkId
-const postedAtLoad = ref(postedIn(filter.value, networkOf))
+const postedAtLoad = ref(postedIn(filter.value, networkOf, listed))
 watch(
   () => first.data.value,
-  () => (postedAtLoad.value = postedIn(filter.value, networkOf)),
+  () => (postedAtLoad.value = postedIn(filter.value, networkOf, listed)),
 )
 // A range that already ended can't gain new posts, so it never offers them.
 const newPosted = computed(
-  () => linkRangeOpen(filter.value.until) && postedIn(filter.value, networkOf) > postedAtLoad.value,
+  () =>
+    linkRangeOpen(filter.value.until) &&
+    postedIn(filter.value, networkOf, listed) > postedAtLoad.value,
 )
 /** Shows links posted since the list loaded, from the top. */
 function showNew() {
@@ -201,6 +266,7 @@ const filtered = computed(
   () =>
     !!(
       debounced.value ||
+      activeTags.value.length ||
       kinds.value.length ||
       filter.value.network ||
       filter.value.host ||
@@ -242,6 +308,7 @@ const field = ref<{ focus: () => void; start: (key: string) => void } | null>(nu
 const linkKeys = computed<TagKey[]>(() =>
   [
     { key: 'in', icon: 'hash', show: channels.value.length > 1 },
+    { key: 'channel-tag', icon: 'tag', show: serverTags.value.length > 0 },
     { key: 'network', icon: 'globe', show: networks.value.length > 1 && !picked.value.length },
     { key: 'type', icon: 'attachment', show: true },
     { key: 'host', icon: 'link', show: true },
@@ -252,12 +319,13 @@ const linkKeys = computed<TagKey[]>(() =>
     .map((k) => ({
       key: k.key,
       icon: k.icon,
-      label: t(`collectionsUi.links.tags.${k.key}`),
+      label: t(`collectionsUi.links.tags.${k.key === 'channel-tag' ? 'channelTag' : k.key}`),
       date: k.date,
     })),
 )
 const linkChips = computed<TagChip[]>(() => [
   ...picked.value.map((value) => ({ key: 'in', value })),
+  ...chosenTags.value.map((value) => ({ key: 'channel-tag', value })),
   ...(network.value && !picked.value.length ? [{ key: 'network', value: network.value }] : []),
   ...kinds.value.map((value) => ({ key: 'type', value })),
   ...(hostInput.value ? [{ key: 'host', value: hostInput.value }] : []),
@@ -270,6 +338,8 @@ function linkChipLabel(chip: TagChip) {
   switch (chip.key) {
     case 'in':
       return `#${conversation(chip.value)?.name ?? ''}`
+    case 'channel-tag':
+      return tagName(chip.value)
     case 'network':
       return networks.value.find((n) => n.id === chip.value)?.name ?? chip.value
     case 'type':
@@ -295,6 +365,21 @@ function linkSuggest(key: string, q: string): TagSuggestion[] {
           detail: networks.value.find((n) => n.id === c.networkId)?.name,
           icon: 'hash',
           value: c.id,
+        }))
+    case 'channel-tag':
+      if (chosenTags.value.length >= MAX_CHANNEL_TAGS) return []
+      return serverTags.value
+        .filter((tag) => !chosenTags.value.includes(tag.id) && matches(tagName(tag.id)))
+        .map((tag) => ({
+          id: `channel-tag-${tag.id}`,
+          label: tagName(tag.id),
+          detail: t(
+            'collectionsUi.links.tagChannels',
+            { count: n(tag.conversationIds.length) },
+            tag.conversationIds.length,
+          ),
+          icon: 'tag',
+          value: tag.id,
         }))
     case 'network':
       return networks.value
@@ -325,6 +410,9 @@ function linkSuggest(key: string, q: string): TagSuggestion[] {
 function addChip(chip: TagChip) {
   if (chip.key === 'in') {
     if (channelSelectable(picked.value, chip.value)) chosen.value = [...picked.value, chip.value]
+  } else if (chip.key === 'channel-tag') {
+    if (!chosenTags.value.includes(chip.value) && chosenTags.value.length < MAX_CHANNEL_TAGS)
+      setTags([...chosenTags.value, chip.value])
   } else if (chip.key === 'network') network.value = chip.value
   else if (chip.key === 'type') kinds.value = [...kinds.value, chip.value as LinkKind]
   else if (chip.key === 'host') hostInput.value = chip.value
@@ -333,6 +421,7 @@ function addChip(chip: TagChip) {
 }
 function removeChip(chip: TagChip) {
   if (chip.key === 'in') chosen.value = picked.value.filter((id) => id !== chip.value)
+  else if (chip.key === 'channel-tag') setTags(chosenTags.value.filter((id) => id !== chip.value))
   else if (chip.key === 'network') network.value = ''
   else if (chip.key === 'type') kinds.value = kinds.value.filter((k) => k !== chip.value)
   else if (chip.key === 'host') hostInput.value = ''
@@ -411,6 +500,17 @@ function keys(event: KeyboardEvent) {
               :size="13"
             />{{ k.label }}
           </button>
+          <label
+            v-if="serverWide"
+            class="links-nsfw ml-auto inline-flex min-h-7 items-center gap-2 text-[length:var(--ui-caption)] font-[550] text-muted-foreground"
+            :title="t('collectionsUi.links.includeNsfwHelp')"
+          >
+            <AppSwitch
+              :model-value="includeNsfw"
+              :aria-description="t('collectionsUi.links.includeNsfwHelp')"
+              @update:model-value="store({ includeNsfw: $event })"
+            />{{ t('collectionsUi.links.includeNsfw') }}
+          </label>
         </div>
         <!-- Computed while typing; announced once settled. -->
         <p
@@ -482,7 +582,25 @@ function keys(event: KeyboardEvent) {
             name="link"
             :size="28"
           />
-          <template v-if="filtered">
+          <template v-if="noTaggedChannel">
+            <p>
+              {{
+                t(
+                  'collectionsUi.links.noTaggedChannel',
+                  { count: n(activeTags.length) },
+                  activeTags.length,
+                )
+              }}
+            </p>
+            <UiButton
+              variant="link"
+              size="text"
+              @click="clearFilters"
+            >
+              {{ t('collectionsUi.links.clearFilters') }}
+            </UiButton>
+          </template>
+          <template v-else-if="filtered">
             <p>{{ t('collectionsUi.links.noMatches') }}</p>
             <UiButton
               variant="link"
@@ -498,7 +616,15 @@ function keys(event: KeyboardEvent) {
           <p v-else-if="filter.conversations.length">
             {{ t('collectionsUi.links.noLinksInChannels') }}
           </p>
-          <p v-else>{{ t('collectionsUi.links.noLinks') }}</p>
+          <template v-else>
+            <p>{{ t('collectionsUi.links.noServerLinks') }}</p>
+            <small class="max-w-[46ch] text-muted-foreground"
+              >{{ t('collectionsUi.links.serverScopeHint') }}
+              <template v-if="!includeNsfw">{{
+                t('collectionsUi.links.nsfwScopeHint')
+              }}</template></small
+            >
+          </template>
         </EmptyState>
         <ul
           v-else

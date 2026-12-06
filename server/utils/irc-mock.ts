@@ -1,6 +1,7 @@
 import { nicknameError, nicknameLimit } from '../../shared/utils/nickname'
 import { randomUUID } from 'node:crypto'
 import { wireConversation } from '../../shared/utils/conversation'
+import { demoInServerViews } from './demo-channel-tags'
 import type {
   Attachment,
   ChannelListEntry,
@@ -222,8 +223,11 @@ export function sendRaw(session: DemoSession, networkId: string, line: unknown) 
     numeric(session, network, '482', why, [`#${c.name}`])
     throw new Error(`${why} in #${c.name}.`)
   }
-  const changed = (c: Conversation) =>
+  const changed = (c: Conversation) => {
+    // Secret, private, invite-only and keyed channels leave server-wide views.
+    c.inServerViews = demoInServerViews(c)
     emit(session, { type: 'conversation.updated', data: wireConversation(c) })
+  }
 
   switch (command) {
     case 'NICK': {

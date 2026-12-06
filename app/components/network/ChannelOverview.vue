@@ -5,7 +5,12 @@ import {
   topPrefix,
   type ChannelRights,
 } from '../../../shared/utils/irc'
-import type { ChannelSettingsChange, Conversation, Network } from '../../../shared/types/chat'
+import type {
+  ChannelSettingsChange,
+  Conversation,
+  Network,
+  ServerViews,
+} from '../../../shared/types/chat'
 import { safeHref } from '../../../shared/utils/changelog'
 
 /** Channel settings → Overview: the topic, what everyone is notified about, and leaving. */
@@ -52,11 +57,35 @@ function changeShared(changes: ChannelSettingsChange) {
   if (
     (changes.notifications ?? current.notifications) === current.notifications &&
     (changes.groupMentions ?? current.groupMentions) === current.groupMentions &&
-    (changes.nsfw ?? current.nsfw ?? false) === (current.nsfw ?? false)
+    (changes.nsfw ?? current.nsfw ?? false) === (current.nsfw ?? false) &&
+    (changes.serverViews ?? serverViews.value) === serverViews.value &&
+    (changes.tags ?? tags.value).join(',') === tags.value.join(',')
   )
     return
   return chat.channelSettings.mutateAsync({ c: props.c, changes })
 }
+
+// ---- Channel tags and server-wide views -----------------------------------------------------
+const { tags: serverTags, tagName } = useChannelTags()
+const tags = computed(() => shared.value?.tags ?? [])
+const serverViews = computed<ServerViews>(() => shared.value?.serverViews ?? 'auto')
+/** The server's tags, and any tag this channel still has that the list no longer offers. */
+const tagOptions = computed(() => [
+  ...new Set([...serverTags.value.map((tag) => tag.id), ...tags.value]),
+])
+function toggleTag(id: string) {
+  const next = tags.value.includes(id) ? tags.value.filter((t) => t !== id) : [...tags.value, id]
+  void changeShared({ tags: [...next].sort() })
+}
+/** What the settings above mean for you, from the server's own answer (inServerViews). */
+const participation = computed(() => {
+  if (!shared.value) return ''
+  if (props.c.inServerViews) return t('collectionsUi.channel.overview.inServerViews')
+  if (serverViews.value === 'exclude') return t('collectionsUi.channel.overview.outExcluded')
+  if (serverViews.value === 'auto' && /[spik]/.test(props.c.modes ?? ''))
+    return t('collectionsUi.channel.overview.outHidden')
+  return t('collectionsUi.channel.overview.outUnknown')
+})
 
 const leaveChannel = useLeaveChannel()
 async function leave() {
@@ -238,7 +267,72 @@ const rankName = (prefix: string) =>
             @update:model-value="changeShared({ nsfw: $event })"
           />
         </SettingRow>
+        <SettingRow
+          :label="t('collectionsUi.channel.overview.serverViews')"
+          :description="t('collectionsUi.channel.overview.serverViewsHelp')"
+        >
+          <AppSegmented
+            :model-value="serverViews"
+            :label="t('collectionsUi.channel.overview.serverViewsLabel')"
+            :options="
+              [
+                { value: 'auto', label: t('collectionsUi.channel.overview.serverViewsAuto') },
+                {
+                  value: 'include',
+                  label: t('collectionsUi.channel.overview.serverViewsInclude'),
+                },
+                {
+                  value: 'exclude',
+                  label: t('collectionsUi.channel.overview.serverViewsExclude'),
+                },
+              ] as const
+            "
+            :disabled="!canShare"
+            reselect
+            @change="changeShared({ serverViews: $event })"
+          />
+        </SettingRow>
+        <div class="setting-row channel-tags grid gap-2.5">
+          <span class="setting-copy flex flex-col gap-[1px] min-w-0"
+            ><strong id="channel-tags-heading">{{
+              t('collectionsUi.channel.overview.tags')
+            }}</strong
+            ><small>{{ t('collectionsUi.channel.overview.tagsHelp') }}</small></span
+          >
+          <div
+            v-if="tagOptions.length"
+            class="flex flex-wrap gap-1.5"
+            role="group"
+            :aria-label="t('collectionsUi.channel.overview.tagsLabel')"
+          >
+            <button
+              v-for="id in tagOptions"
+              :key="id"
+              type="button"
+              class="channel-tag inline-flex h-7 items-center gap-1.5 rounded-full bg-secondary/45 px-3 text-[length:var(--ui-caption)] font-[550] text-muted-foreground shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] transition-colors enabled:hover:bg-accent enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 aria-pressed:bg-selection aria-pressed:text-primary aria-pressed:shadow-[inset_0_0_0_1px_var(--primary)] [@media(pointer:coarse)]:h-9"
+              :aria-pressed="tags.includes(id)"
+              :disabled="!canShare"
+              @click="toggleTag(id)"
+            >
+              <AppIcon
+                :name="tags.includes(id) ? 'check' : 'tag'"
+                :size="13"
+              />{{ tagName(id) }}
+            </button>
+          </div>
+          <small
+            v-else
+            class="text-faint"
+            >{{ t('collectionsUi.channel.overview.noServerTags') }}</small
+          >
+        </div>
       </div>
+      <FieldHint
+        v-if="participation"
+        class="server-views-state"
+        role="status"
+        >{{ participation }}</FieldHint
+      >
     </section>
     <section class="setting-group grid gap-3.5">
       <h3>{{ t('collectionsUi.channel.overview.you') }}</h3>

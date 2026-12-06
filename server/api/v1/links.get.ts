@@ -1,4 +1,5 @@
 import { listLinks } from '../../utils/demo-links'
+import { readSelection } from '../../utils/demo-channel-tags'
 /** An optional time parameter as ms since the epoch (0 when absent); invalid ones are refused. */
 function instant(value: unknown) {
   if (value === undefined || value === '') return 0
@@ -15,6 +16,8 @@ export default defineEventHandler(async (event) => {
     const until = instant(q.until)
     if (since && until && until <= since)
       throw createError({ statusCode: 422, statusMessage: 'until must be after since' })
+    const selection = readSelection(q)
+    if ('error' in selection) throw createError({ statusCode: 422, statusMessage: selection.error })
     return listLinks(
       await demoSession(event),
       {
@@ -25,6 +28,7 @@ export default defineEventHandler(async (event) => {
         kinds: list(q.kind),
         since,
         until,
+        selection,
       },
       typeof q.cursor === 'string' ? q.cursor : '',
       Math.min(50, Math.max(1, Number(q.limit) || 30)),

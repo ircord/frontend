@@ -7,9 +7,17 @@ const activityFields = new Set<string>(['unreadCount', 'mentionCount', 'unreadFr
 const plainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
+/** Equal, or lists with the same items in the same order (such as channel tags). */
+const sameValue = (x: unknown, y: unknown) =>
+  x === y ||
+  (Array.isArray(x) &&
+    Array.isArray(y) &&
+    x.length === y.length &&
+    x.every((item, i) => item === y[i]))
+
 function sameEntries(a: Record<string, unknown>, b: Record<string, unknown>) {
   const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+  return keys.length === Object.keys(b).length && keys.every((key) => sameValue(a[key], b[key]))
 }
 
 /**
@@ -37,5 +45,11 @@ export function wireConversation(value: Conversation): components['schemas']['Co
     joined: value.joined ?? true,
     modes: value.modes ?? '',
     memberModes: value.memberModes ?? {},
+    inServerViews: value.inServerViews ?? false,
+    channelSettings: value.channelSettings && {
+      ...value.channelSettings,
+      tags: value.channelSettings.tags ?? [],
+      serverViews: value.channelSettings.serverViews ?? 'auto',
+    },
   }
 }

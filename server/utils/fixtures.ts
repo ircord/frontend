@@ -496,6 +496,27 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
         message(conversation.id, 'mika', 'What’s everyone working on lately?'),
         message(conversation.id, 'noah', 'A tiny photo journal. Trying very hard to keep it tiny.'),
         message(conversation.id, 'mika', '@karbowiak would love to hear what you’re building too.'),
+        message(
+          conversation.id,
+          'noah',
+          'The kernel news roundup is out, worth a read: https://lwn.net/Articles/weekly/',
+        ),
+      ]
+    else if (conversation.id === 'off-topic')
+      messages[conversation.id] = [
+        message(
+          conversation.id,
+          'ellis',
+          'Not for the office, you’ve been warned: https://after-hours.example/friday',
+        ),
+      ]
+    else if (conversation.id === 'ergo-lounge')
+      messages[conversation.id] = [
+        message(
+          conversation.id,
+          'mika',
+          'Notes from our private planning session: https://notes.example.org/lounge-plans',
+        ),
       ]
     else if (conversation.id === 'music')
       messages[conversation.id] = [
@@ -521,6 +542,11 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
           conversation.id,
           'jules',
           'Small detail of the day: a good empty state should feel like an invitation.',
+        ),
+        message(
+          conversation.id,
+          'jules',
+          'Type specimen I keep coming back to: https://fonts.google.com/specimen/Inter',
         ),
       ]
     else messages[conversation.id] = []

@@ -76,19 +76,71 @@ export interface LinkFilter {
   since?: string
   /** Posted before this instant (ISO 8601). */
   until?: string
+  /** Keep channels with one of these channel tags; empty keeps every channel. */
+  channelTags?: string[]
+  /**
+   * The Include NSFW switch of the server-wide list. Off, the server leaves out sources in
+   * channels marked NSFW or not yet classified, so nothing sensitive is listed or loaded.
+   */
+  includeNsfw?: boolean
 }
 
-export const linkQueryParams = (filter: LinkFilter, cursor?: string) => ({
-  conversation: filter.conversations.length ? filter.conversations : undefined,
-  network: filter.network || undefined,
-  kind: filter.kinds.length ? filter.kinds : undefined,
-  q: filter.q || undefined,
-  host: filter.host || undefined,
-  since: filter.since || undefined,
-  until: filter.until || undefined,
-  cursor,
-  limit: LINKS_PAGE,
-})
+/**
+ * Without chosen channels the list is the server-wide view: channels that take part in it
+ * (see inServerViews), without sensitive ones unless Include NSFW is on. Chosen channels are
+ * their own view and list every link you hold in them, as before.
+ */
+export const linkQueryParams = (filter: LinkFilter, cursor?: string) => {
+  const server = !filter.conversations.length
+  return {
+    conversation: server ? undefined : filter.conversations,
+    network: filter.network || undefined,
+    kind: filter.kinds.length ? filter.kinds : undefined,
+    q: filter.q || undefined,
+    host: filter.host || undefined,
+    since: filter.since || undefined,
+    until: filter.until || undefined,
+    scope: server ? ('server' as const) : undefined,
+    channelTag: filter.channelTags?.length ? filter.channelTags : undefined,
+    sensitive: server
+      ? filter.includeNsfw
+        ? ('include' as const)
+        : ('exclude' as const)
+      : undefined,
+    cursor,
+    limit: LINKS_PAGE,
+  }
+}
+
+/** The parts of a conversation that decide whether server-wide views list it. */
+interface ViewClassification {
+  joined?: boolean
+  modes?: string
+  inServerViews?: boolean
+  channelSettings?: { nsfw?: boolean; tags?: string[]; serverViews?: string }
+}
+
+/**
+ * Whether a conversation update can change what server-wide views and tag filters list: its
+ * tags, participation, sensitivity, channel modes or membership changed, or its shared settings
+ * are no longer known. The views then ask the server again.
+ */
+export function viewsAffected(previous: ViewClassification | undefined, next: ViewClassification) {
+  if (!next.channelSettings || !previous?.channelSettings) return true
+  const a = previous.channelSettings
+  const b = next.channelSettings
+  const tags = (value?: string[]) => [...(value ?? [])].sort().join(',')
+  // Secret, private, invite-only and keyed channels stay out of server-wide views by default.
+  const hidden = (modes?: string) => [...new Set(modes?.match(/[spik]/g))].sort().join('')
+  return (
+    (a.nsfw ?? false) !== (b.nsfw ?? false) ||
+    (a.serverViews ?? 'auto') !== (b.serverViews ?? 'auto') ||
+    tags(a.tags) !== tags(b.tags) ||
+    hidden(previous.modes) !== hidden(next.modes) ||
+    (previous.joined ?? true) !== (next.joined ?? true) ||
+    (previous.inServerViews ?? false) !== (next.inServerViews ?? false)
+  )
+}
 
 /** One host-name label: letters and digits (any script), hyphens only inside. */
 const HOST_LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]{0,61}[\p{L}\p{N}\p{M}])?$/u
@@ -230,12 +282,15 @@ export function countPosted(
   conversations: readonly string[],
   network: string,
   networkOf: (conversationId: string) => string | undefined,
+  /** Whether the view lists a conversation at all (server-wide participation, tags, NSFW). */
+  listed: (conversationId: string) => boolean = () => true,
 ) {
   let n = 0
   for (const [id, count] of posted)
     if (
       (!conversations.length || conversations.includes(id)) &&
-      (!network || networkOf(id) === network)
+      (!network || networkOf(id) === network) &&
+      listed(id)
     )
       n += count
   return n

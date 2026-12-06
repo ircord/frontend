@@ -241,6 +241,7 @@ const previewChannels = computed<GuideChannel[]>(() =>
     description: e.description?.trim() || undefined,
     state: e.state,
     nsfw: false,
+    tags: [],
   })),
 )
 const previewGroups = computed(() => draft.value.groups.filter((g) => g.name))

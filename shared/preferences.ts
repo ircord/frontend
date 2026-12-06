@@ -36,6 +36,15 @@ export interface ClientPreferences {
   sidebarOrder: SidebarOrder
   /** You dismissed or opened the one-time notice about the server's channel guide. */
   channelGuideSeen: boolean
+  /**
+   * Stored filters of each server-wide view (links, later gallery and news): its channel tags
+   * and its Include NSFW switch. The channel selection is not stored.
+   */
+  contentViews: Record<string, ContentView>
+}
+export interface ContentView {
+  channelTags: string[]
+  includeNsfw: boolean
 }
 export interface StoredPreferences {
   preferences: ClientPreferences | null
@@ -54,6 +63,37 @@ export const defaultPreferences: ClientPreferences = {
   shortcuts: {},
   sidebarOrder: {},
   channelGuideSeen: false,
+  contentViews: {},
+}
+/** A view's filters when none are stored: every channel tag, NSFW left out. */
+export const defaultContentView: ContentView = { channelTags: [], includeNsfw: false }
+const objectId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/
+const channelTagId = /^[a-z0-9][a-z0-9-]{0,23}$/
+const reservedTag = (id: string) =>
+  ['nsfw', 'sfw', 'all', 'none'].includes(id) || id.startsWith('nsfw-')
+
+/** Like the backend: up to 20 views, each with up to 8 distinct, well-formed tag IDs. */
+export function sanitizeContentViews(input: unknown): Record<string, ContentView> {
+  const entries = input && typeof input === 'object' ? Object.entries(input) : []
+  return Object.fromEntries(
+    entries
+      .filter(([view]) => objectId.test(view))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .slice(0, 20)
+      .map(([view, raw]) => {
+        const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+        const tags = Array.isArray(v.channelTags) ? v.channelTags : []
+        const channelTags = [
+          ...new Set(
+            tags.filter(
+              (id): id is string =>
+                typeof id === 'string' && channelTagId.test(id) && !reservedTag(id),
+            ),
+          ),
+        ].slice(0, 8)
+        return [view, { channelTags, includeNsfw: v.includeNsfw === true }]
+      }),
+  )
 }
 const validId = (id: string) => id.length > 0 && id.length <= 120
 export const maxIconBytes = 64 * 1024
@@ -100,5 +140,6 @@ export function sanitizePreferences(input: unknown): ClientPreferences {
     shortcuts: sanitizeShortcuts(v.shortcuts),
     sidebarOrder: sanitizeSidebarOrder(v.sidebarOrder),
     channelGuideSeen: v.channelGuideSeen === true,
+    contentViews: sanitizeContentViews(v.contentViews),
   }
 }

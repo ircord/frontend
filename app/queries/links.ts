@@ -8,7 +8,12 @@ import {
   type LinkFilter,
 } from '../../shared/utils/link-catalog'
 
-export { LINKS_PAGE, linkQueryParams, type LinkFilter } from '../../shared/utils/link-catalog'
+export {
+  LINKS_PAGE,
+  linkQueryParams,
+  viewsAffected,
+  type LinkFilter,
+} from '../../shared/utils/link-catalog'
 
 /**
  * First page of the link catalog for a filter. Older pages load on demand. A cached page is
@@ -25,6 +30,8 @@ export const linksQuery = defineQueryOptions((filter: LinkFilter) => ({
     filter.host ?? '',
     filter.since ?? '',
     filter.until ?? '',
+    filter.channelTags?.join(',') ?? '',
+    filter.includeNsfw ? 'nsfw' : '',
   ],
   query: ({ signal }): Promise<LinkPage> => apiClient().links(linkQueryParams(filter), signal),
   staleTime: 0,
@@ -65,6 +72,26 @@ export function linksChanged(cache: QueryCache) {
 }
 
 /**
+ * The server's channel tags, with your joined channels that have each one. Tag filters offer
+ * only these, so a filter never names a channel you can't read.
+ */
+export const channelTagsQuery = defineQueryOptions({
+  key: ['channel-tags'],
+  query: ({ signal }) => apiClient().channelTags(signal),
+  staleTime: 60_000,
+})
+
+/**
+ * A channel's tags, sensitivity or participation changed (see viewsAffected): open views and
+ * tag-filtered searches ask again, so the next answer follows the current classification.
+ */
+export function viewsChanged(cache: QueryCache) {
+  linksChanged(cache)
+  void cache.invalidateQueries({ key: ['channel-tags'] }).catch(() => {})
+  void cache.invalidateQueries({ key: ['search', 'messages'] }).catch(() => {})
+}
+
+/**
  * A message arrived or changed (see linkEventEffect): new links are counted per channel for
  * the view's offer, and changes to listed or link-bearing posts reread the list.
  */
@@ -88,4 +115,5 @@ export function linksMessage(
 export const postedIn = (
   filter: LinkFilter,
   networkOf: (conversationId: string) => string | undefined,
-) => countPosted(linksPosted, filter.conversations, filter.network, networkOf)
+  listed?: (conversationId: string) => boolean,
+) => countPosted(linksPosted, filter.conversations, filter.network, networkOf, listed)

@@ -2,9 +2,9 @@ import type { Member, Message } from '../types/chat'
 import { textOutsideCode } from './masked-links'
 
 /**
- * Message search filters, Discord-style: free text plus `from:`, `mentions:`, `in:`, `has:`,
- * `before:`, `after:`, `on:` and `author:`. People and channels are kept by ID; dates are local
- * calendar days (YYYY-MM-DD).
+ * Message search filters, Discord-style: free text plus `from:`, `mentions:`, `in:`,
+ * `channel-tag:`, `has:`, `before:`, `after:`, `on:` and `author:`. People and channels are kept
+ * by ID, channel tags by tag ID; dates are local calendar days (YYYY-MM-DD).
  */
 export const searchHasKinds = [
   { value: 'link', icon: 'link' },
@@ -20,24 +20,38 @@ export interface SearchFilters {
   from: string[]
   mentions: string[]
   in: string[]
+  /** Channel tag IDs (`channel-tag:news`): keeps your joined channels with one of them. */
+  channelTags?: string[]
   has: SearchHas[]
   before?: string
   after?: string
   on?: string
   author?: SearchAuthor
 }
-export const emptyFilters = (): SearchFilters => ({ from: [], mentions: [], in: [], has: [] })
+export const emptyFilters = (): SearchFilters => ({
+  from: [],
+  mentions: [],
+  in: [],
+  channelTags: [],
+  has: [],
+})
+
+/** The server takes at most this many channel tags in one request. */
+export const MAX_CHANNEL_TAGS = 8
+/** A channel tag ID, as the server's tag list defines them. */
+export const CHANNEL_TAG_ID = /^[a-z0-9][a-z0-9-]{0,23}$/
 
 export const filterCount = (f: SearchFilters) =>
   f.from.length +
   f.mentions.length +
   f.in.length +
+  (f.channelTags?.length ?? 0) +
   f.has.length +
   [f.before, f.after, f.on, f.author].filter(Boolean).length
 
 /** One removable chip per value, in the order the search field shows them. */
 export type FilterChip =
-  | { key: 'from' | 'mentions' | 'in'; value: string }
+  | { key: 'from' | 'mentions' | 'in' | 'channel-tag'; value: string }
   | { key: 'has'; value: SearchHas }
   | { key: 'before' | 'after' | 'on'; value: string }
   | { key: 'author'; value: SearchAuthor }
@@ -46,6 +60,7 @@ export function filterChips(f: SearchFilters): FilterChip[] {
     ...f.from.map((value) => ({ key: 'from' as const, value })),
     ...f.mentions.map((value) => ({ key: 'mentions' as const, value })),
     ...f.in.map((value) => ({ key: 'in' as const, value })),
+    ...(f.channelTags ?? []).map((value) => ({ key: 'channel-tag' as const, value })),
     ...f.has.map((value) => ({ key: 'has' as const, value })),
     ...(['before', 'after', 'on'] as const).flatMap((key) =>
       f[key] ? [{ key, value: f[key]! }] : [],
@@ -59,10 +74,13 @@ export function withoutChip(f: SearchFilters, chip: FilterChip): SearchFilters {
     from: [...f.from],
     mentions: [...f.mentions],
     in: [...f.in],
+    channelTags: [...(f.channelTags ?? [])],
     has: [...f.has],
   }
   if (chip.key === 'from' || chip.key === 'mentions' || chip.key === 'in')
     next[chip.key] = next[chip.key].filter((v) => v !== chip.value)
+  else if (chip.key === 'channel-tag')
+    next.channelTags = next.channelTags!.filter((v) => v !== chip.value)
   else if (chip.key === 'has') next.has = next.has.filter((v) => v !== chip.value)
   else delete next[chip.key]
   return next
@@ -71,7 +89,10 @@ export function withChip(f: SearchFilters, chip: FilterChip): SearchFilters {
   const next = withoutChip(f, chip)
   if (chip.key === 'from' || chip.key === 'mentions' || chip.key === 'in')
     next[chip.key] = [...next[chip.key], chip.value]
-  else if (chip.key === 'has') next.has = [...next.has, chip.value]
+  else if (chip.key === 'channel-tag') {
+    if (next.channelTags!.length < MAX_CHANNEL_TAGS)
+      next.channelTags = [...next.channelTags!, chip.value]
+  } else if (chip.key === 'has') next.has = [...next.has, chip.value]
   else if (chip.key === 'author') next.author = chip.value
   else {
     next[chip.key] = chip.value
@@ -89,6 +110,7 @@ export const filterKeys = [
   { key: 'from', icon: 'user' },
   { key: 'mentions', icon: 'at' },
   { key: 'in', icon: 'hash' },
+  { key: 'channel-tag', icon: 'tag' },
   { key: 'has', icon: 'attachment' },
   { key: 'before', icon: 'calendar' },
   { key: 'after', icon: 'calendar' },
@@ -99,7 +121,7 @@ export type FilterKey = (typeof filterKeys)[number]['key']
 
 /** The token being typed at the end of the text, such as `from:jul` → key from, value jul. */
 export function activeToken(text: string): { key: FilterKey; value: string; start: number } | null {
-  const match = /(^|\s)(from|mentions|in|has|before|after|on|author):(\S*)$/i.exec(text)
+  const match = /(^|\s)(from|mentions|in|channel-tag|has|before|after|on|author):(\S*)$/i.exec(text)
   if (!match) return null
   return {
     key: match[2]!.toLowerCase() as FilterKey,
@@ -125,6 +147,7 @@ export function searchParams(text: string, f: SearchFilters) {
     from: f.from.length ? f.from : undefined,
     mentions: f.mentions.length ? f.mentions : undefined,
     conversationId: f.in.length ? f.in : undefined,
+    channelTag: f.channelTags?.length ? f.channelTags : undefined,
     has: f.has.length ? f.has : undefined,
     before: f.on
       ? nextDay(f.on)
@@ -196,19 +219,44 @@ export function searchTextMatches(text: string, query: string) {
   )
 }
 
+/** The parts of a conversation that decide whether it carries a channel tag. */
+export interface TaggedConversation {
+  kind: string
+  party?: unknown
+  joined?: boolean
+  kicked?: unknown
+  channelSettings?: { tags?: string[] }
+}
+
 /**
- * Demo-mode search filtering. Live search is handled entirely by the backend.
+ * Whether a conversation has one of these channel tags. Like the server, only a joined channel
+ * shows its tags: a channel you left or were kicked from has none.
+ */
+export function hasChannelTag(c: TaggedConversation | undefined, tags: readonly string[]) {
+  if (!c || c.kind !== 'channel' || c.party || c.joined === false || c.kicked) return false
+  return (c.channelSettings?.tags ?? []).some((tag) => tags.includes(tag))
+}
+
+/**
+ * Demo-mode and offline search filtering. Live search is handled entirely by the backend.
+ * Without `conversation`, a `channel-tag:` filter matches nothing.
  */
 export function matchesSearch(
   message: Message,
   text: string,
   f: SearchFilters,
   member: (id: string) => Member | undefined,
+  conversation?: (id: string) => TaggedConversation | undefined,
 ) {
   const q = text.trim().toLowerCase()
   if (q && !searchTextMatches(message.text, q)) return false
   if (f.from.length && !f.from.includes(message.senderId)) return false
   if (f.in.length && !f.in.includes(message.conversationId)) return false
+  if (
+    f.channelTags?.length &&
+    !hasChannelTag(conversation?.(message.conversationId), f.channelTags)
+  )
+    return false
   if (f.mentions.length) {
     const named = f.mentions.some((id) => {
       const nick = member(id)?.nick
@@ -253,6 +301,9 @@ export function sanitizeRecent(value: unknown): RecentSearch[] {
           from: strings(f.from),
           mentions: strings(f.mentions),
           in: strings(f.in),
+          channelTags: strings(f.channelTags)
+            .filter((id) => CHANNEL_TAG_ID.test(id))
+            .slice(0, MAX_CHANNEL_TAGS),
           has: strings(f.has).filter((k): k is SearchHas => kinds.includes(k)),
           before: day(f.before),
           after: day(f.after),

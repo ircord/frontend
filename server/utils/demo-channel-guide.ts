@@ -18,6 +18,7 @@ const entries: Omit<GuideView['entries'][number], 'members' | 'topic'>[] = [
     state: 'everyone',
     description: 'Help and news for every distribution',
     nsfw: false,
+    tags: ['news'],
   },
   {
     channel: '#rust',
@@ -25,14 +26,16 @@ const entries: Omit<GuideView['entries'][number], 'members' | 'topic'>[] = [
     state: 'suggested',
     description: 'Borrow checker support group',
     nsfw: false,
+    tags: [],
   },
-  { channel: '#python', group: 'Programming', state: 'listed', nsfw: false },
+  { channel: '#python', group: 'Programming', state: 'listed', nsfw: false, tags: [] },
   {
     channel: '#go-nuts',
     group: 'Programming',
     state: 'listed',
     description: 'Gophers welcome',
     nsfw: false,
+    tags: ['news'],
   },
   {
     channel: '#photography',
@@ -40,8 +43,15 @@ const entries: Omit<GuideView['entries'][number], 'members' | 'topic'>[] = [
     state: 'suggested',
     description: 'Share your shots',
     nsfw: false,
+    tags: ['gallery'],
   },
-  { channel: '#weekend-plans', group: 'Off topic', state: 'listed', nsfw: true },
+  {
+    channel: '#weekend-plans',
+    group: 'Off topic',
+    state: 'listed',
+    nsfw: true,
+    tags: ['gallery'],
+  },
 ]
 
 export function demoChannelGuide(session: DemoSession, networkId: string): GuideView {
