@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Conversation } from '../types/chat'
-import { sameConversationSettings } from './conversation'
+import { sameConversationSettings, wireConversation } from './conversation'
 
 const channel: Conversation = {
   id: 'c1',
@@ -47,4 +47,29 @@ test('changes rows depend on are settings changes', () => {
       channelSettings: { groupMentions: 'off', notifications: 'default', nsfw: false },
     }),
   )
+})
+
+const tagged = (tags: string[]): Conversation => ({
+  ...channel,
+  channelSettings: { groupMentions: 'ops', notifications: 'default', nsfw: false, tags },
+})
+
+test('a fresh copy of the same channel tags is the same', () => {
+  assert.ok(sameConversationSettings(tagged(['gallery', 'news']), tagged(['gallery', 'news'])))
+})
+
+test('changed or reordered channel tags are a settings change', () => {
+  assert.ok(!sameConversationSettings(tagged(['news']), tagged(['gallery'])))
+  assert.ok(!sameConversationSettings(tagged(['news']), tagged(['news', 'gallery'])))
+  assert.ok(!sameConversationSettings(tagged(['gallery', 'news']), tagged(['news', 'gallery'])))
+})
+
+test('wired conversations fill the tag defaults that older settings leave out', () => {
+  const wire = wireConversation({
+    ...channel,
+    channelSettings: { groupMentions: 'ops', notifications: 'default', nsfw: false },
+  })
+  assert.equal(wire.inServerViews, false)
+  assert.deepEqual(wire.channelSettings?.tags, [])
+  assert.equal(wire.channelSettings?.serverViews, 'auto')
 })

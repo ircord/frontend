@@ -47,7 +47,9 @@ const requestedSource = computed<SearchSourceMode>(() =>
 /** What has been typed, without a filter token still being written. */
 const typed = computed(() => {
   const token = activeToken(query.value)
-  return (token && token.key !== 'in' ? query.value.slice(0, token.start) : query.value).trim()
+  // A conversation's search has no `in:` or `channel-tag:`; those stay search text.
+  const scoped = token && token.key !== 'in' && token.key !== 'channel-tag'
+  return (scoped ? query.value.slice(0, token.start) : query.value).trim()
 })
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(typed, (q) => {
@@ -158,7 +160,7 @@ function close() {
         class="min-w-0!"
         :placeholder="t('collectionsUi.conversationSearch.search', { place })"
         :label="t('collectionsUi.conversationSearch.searchMessages', { place })"
-        :exclude="['in']"
+        :exclude="['in', 'channel-tag']"
         @keydown="keys"
         @more="showFilters = true"
       />

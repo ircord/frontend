@@ -21,6 +21,9 @@ const selected = defineModel<string[]>({ default: () => [] })
 const { t, n } = useI18n()
 const $t = t
 const sections = computed(() => guideSections(props.groups, props.channels))
+const tagName = useChannelTagName()
+/** Guides from backends before channel tags list none. */
+const tagsOf = (c: GuideChannel): string[] => c.tags ?? []
 const heading = (kind: string, name?: string) =>
   kind === 'everyone'
     ? t('channelGuide.forEveryone')
@@ -74,6 +77,20 @@ const status = (c: GuideChannel) =>
               v-if="c.nsfw"
               class="nsfw-badge text-[10px] font-[650] py-[1px] px-1.5 rounded-[4px] bg-destructive/12 text-destructive"
               >{{ $t('channelGuide.nsfw') }}</span
+            ><span
+              v-if="tagsOf(c).length"
+              class="channel-guide-tags flex min-w-0 gap-1"
+              :aria-label="$t('channelTags.list', { tags: tagsOf(c).map(tagName).join(', ') })"
+              ><span
+                v-for="tag in tagsOf(c)"
+                :key="tag"
+                aria-hidden="true"
+                class="channel-tag-badge inline-flex items-center gap-0.5 text-[10px] font-[650] py-[1px] px-1.5 rounded-[4px] bg-secondary text-muted-foreground"
+                ><AppIcon
+                  name="tag"
+                  :size="10"
+                />{{ tagName(tag) }}</span
+              ></span
             ></span
           ><small
             :id="`guide-${guideKey(c.channel).slice(1)}-about`"

@@ -17,6 +17,7 @@ import type {
   SavedRef,
 } from '../../shared/types/chat'
 import { createFixtures } from './fixtures'
+import { channelTagProblem, demoInServerViews, normalTags } from './demo-channel-tags'
 import {
   attachmentFor,
   membershipEvent,
@@ -39,6 +40,14 @@ import {
   seedInbox,
   type DemoInboxEntry,
 } from './demo-inbox'
+
+/** Demo channel classification by conversation ID; other channels are untagged and public. */
+const demoClassification: Record<string, { tags?: string[]; nsfw?: boolean; modes?: string }> = {
+  development: { tags: ['news'] },
+  design: { tags: ['gallery'] },
+  'off-topic': { tags: ['gallery'], nsfw: true },
+  'ergo-lounge': { modes: 'nst' },
+}
 
 export const limits = {
   sessions: 500,
@@ -123,8 +132,20 @@ export function createSession(id: string = randomUUID()): DemoSession {
     seedServerLog(session, network)
   }
   for (const c of session.bootstrap.conversations)
-    if (c.kind === 'channel')
-      c.channelSettings = { notifications: 'default', groupMentions: 'ops', nsfw: false }
+    if (c.kind === 'channel') {
+      // The proposal's examples: a news channel, galleries (one of them NSFW) and a secret
+      // channel that stays out of server-wide views.
+      const demo = demoClassification[c.id]
+      c.modes = demo?.modes ?? c.modes ?? 'nt'
+      c.channelSettings = {
+        notifications: 'default',
+        groupMentions: 'ops',
+        nsfw: demo?.nsfw ?? false,
+        tags: demo?.tags ?? [],
+        serverViews: 'auto',
+      }
+      c.inServerViews = demoInServerViews(c)
+    }
   seedInbox(session)
   sessions.set(id, session)
   return session
@@ -607,7 +628,13 @@ export class ChannelSettingError extends Error {}
 export function updateChannelSettings(
   session: DemoSession,
   id: string,
-  input: { notifications?: string; groupMentions?: string; nsfw?: boolean },
+  input: {
+    notifications?: string
+    groupMentions?: string
+    nsfw?: boolean
+    tags?: unknown
+    serverViews?: string
+  },
 ) {
   const c = getConversation(session, id)
   if (c.kind !== 'channel') throw new Error('Conversation not found.')
@@ -618,6 +645,17 @@ export function updateChannelSettings(
     groupMentions: 'ops',
     nsfw: false,
   }
+  if (
+    input.tags !== undefined &&
+    (!Array.isArray(input.tags) || input.tags.some((tag) => typeof tag !== 'string'))
+  )
+    throw new ChannelSettingError('Tags must be a list of channel tag IDs.')
+  const tags = input.tags as string[] | undefined
+  const tagProblem = tags ? channelTagProblem(tags) : ''
+  if (tagProblem) throw new ChannelSettingError(tagProblem)
+  const serverViews = input.serverViews ?? current.serverViews ?? 'auto'
+  if (!['auto', 'include', 'exclude'].includes(serverViews))
+    throw new ChannelSettingError('Server-wide views must be auto, include or exclude.')
   const notifications = input.notifications ?? current.notifications
   if (!['default', 'all', 'mentions', 'none'].includes(notifications))
     throw new Error('Notifications must be default, all, mentions or none.')
@@ -631,9 +669,12 @@ export function updateChannelSettings(
     notifications: notifications as Shared['notifications'],
     groupMentions: groupMentions as Shared['groupMentions'],
     nsfw: input.nsfw ?? current.nsfw ?? false,
+    tags: tags ? normalTags(tags) : (current.tags ?? []),
+    serverViews: serverViews as Shared['serverViews'],
     updatedBy: session.bootstrap.networks.find((n) => n.id === c.networkId)?.nick,
     updatedAt: new Date().toISOString(),
   }
+  c.inServerViews = demoInServerViews(c)
   emit(session, { type: 'conversation.updated', data: wireConversation(c) })
   return wireConversation(c)
 }
@@ -800,7 +841,10 @@ export function addConversation(
             notifications: 'default' as const,
             groupMentions: 'ops' as const,
             nsfw: false,
+            tags: [],
+            serverViews: 'auto' as const,
           },
+          inServerViews: true,
         }),
   }
   session.bootstrap.conversations.push(c)

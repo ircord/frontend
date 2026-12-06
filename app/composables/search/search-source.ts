@@ -38,6 +38,17 @@ export function searchCacheKey(
   ]
 }
 
+/** Whether a cached message search (see searchCacheKey) has a `channel-tag:` filter. */
+export function searchKeyHasChannelTag(key: readonly unknown[]) {
+  if (key[0] !== 'search' || key[1] !== 'messages' || typeof key[5] !== 'string') return false
+  try {
+    const params: unknown = JSON.parse(key[5])
+    return !!params && typeof params === 'object' && 'channelTag' in params
+  } catch {
+    return false
+  }
+}
+
 export function searchRequestParams(
   text: string,
   filters: SearchFilters,

@@ -364,6 +364,7 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
       query: NonNullable<paths['/api/v1/links']['get']['parameters']['query']> = {},
       signal?: AbortSignal,
     ) => read(client.GET('/api/v1/links', { params: { query }, signal })),
+    channelTags: (signal?: AbortSignal) => read(client.GET('/api/v1/channel-tags', { signal })),
     savedMessageIds: () => read(client.GET('/api/v1/saved-message-ids')),
     saveMessage: (messageId: string, conversationId: string) =>
       read(

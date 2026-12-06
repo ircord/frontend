@@ -15,11 +15,27 @@ export type NetworkInput = Omit<Schema['NetworkConfig'], 'auth' | 'autoJoin' | '
   perform: string[]
 }
 
-export type Conversation = Omit<Schema['Conversation'], 'joined' | 'memberModes' | 'modes'> &
-  Partial<Pick<Schema['Conversation'], 'joined' | 'memberModes' | 'modes'>>
+/**
+ * Channel-wide settings shared by every member of a channel; operators change them. Backends
+ * from before channel tags leave out `tags` and `serverViews` (read them as none and auto).
+ */
+export type ChannelSettings = Omit<Schema['ChannelSettings'], 'tags' | 'serverViews'> &
+  Partial<Pick<Schema['ChannelSettings'], 'tags' | 'serverViews'>>
+/** Whether a channel takes part in server-wide views: auto, or forced in or out. */
+export type ServerViews = Schema['ChannelSettings']['serverViews']
 
-/** Channel-wide settings shared by every member of a channel; operators change them. */
-export type ChannelSettings = Schema['ChannelSettings']
+export type Conversation = Omit<
+  Schema['Conversation'],
+  'joined' | 'memberModes' | 'modes' | 'inServerViews' | 'channelSettings'
+> &
+  Partial<Pick<Schema['Conversation'], 'joined' | 'memberModes' | 'modes'>> & {
+    /** Read-only on the server; backends from before channel tags leave it out. */
+    inServerViews?: boolean
+    channelSettings?: ChannelSettings
+  }
+
+/** The server's channel tags, with your joined channels that have each one. */
+export type ChannelTagUse = Schema['ChannelTagUse']
 export type ChannelSettingsChange = Body<'/api/v1/conversations/{id}/channel-settings', 'put'>
 
 /** An entry in a channel's ban (+b), exception (+e), invite-exception (+I) or quiet (+q) list. */

@@ -7,6 +7,7 @@ import {
   loadSearchPage,
   searchCacheKey,
   searchCoverageKey,
+  searchKeyHasChannelTag,
   searchRequestParams,
   searchResultAuthor,
   type SearchSourceInfo,
@@ -151,4 +152,18 @@ test('ephemeral hits cannot open retained history and use only the supplied nick
     undefined,
   )
   assert.equal(isSearchResultJumpable({ context: { available: true, identity: 'retained' } }), true)
+})
+
+test('only searches with a channel-tag: filter reload when channel tags change', () => {
+  const tagged = { ...emptyFilters(), channelTags: ['news'] }
+  assert.equal(searchKeyHasChannelTag(searchCacheKey('x', tagged, false, 'retained')), true)
+  assert.equal(
+    searchKeyHasChannelTag(searchCacheKey('x', emptyFilters(), false, 'retained')),
+    false,
+  )
+  assert.equal(
+    searchKeyHasChannelTag(searchCacheKey('x', emptyFilters(), false, 'upstream')),
+    false,
+  )
+  assert.equal(searchKeyHasChannelTag(['search', 'coverage', 'x']), false)
 })

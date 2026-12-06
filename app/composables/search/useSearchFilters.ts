@@ -9,6 +9,7 @@ export function useSearchFilters() {
   const chat = useChatStore()
   const conversationName = useSidebarOrder().name
   const { day } = useTimeFormat()
+  const tagName = useChannelTagName()
   const networks = computed(() => chat.data?.networks ?? [])
   const networkName = (id: string) => networks.value.find((n) => n.id === id)?.name ?? ''
   const conversationLabel = (c: Conversation) =>
@@ -33,6 +34,8 @@ export function useSearchFilters() {
         const c = chat.data?.conversations.find((x) => x.id === chip.value)
         return c ? conversationLabel(c) : t('collectionsUi.search.closedConversation')
       }
+      case 'channel-tag':
+        return tagName(chip.value)
       case 'has':
         return kindLabel(chip.value)
       case 'author':

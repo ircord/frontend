@@ -3,6 +3,7 @@ import {
   type SearchFilters,
   type SearchHas,
 } from '../../../shared/utils/search-filter'
+import { readSelection, selected } from '../../utils/demo-channel-tags'
 
 export default defineEventHandler(async (event) => {
   const session = await demoSession(event)
@@ -29,6 +30,8 @@ export default defineEventHandler(async (event) => {
     has: list('has') as SearchHas[],
     author: (single('author') as SearchFilters['author']) || undefined,
   }
+  const selection = readSelection(query)
+  if ('error' in selection) invalid(selection.error)
   if (filters.has.some((kind) => !['link', 'image', 'gif', 'video', 'file'].includes(kind)))
     invalid('has must be link, image, gif, video, or file.')
   if (filters.author && !['user', 'bot'].includes(filters.author))
@@ -49,7 +52,12 @@ export default defineEventHandler(async (event) => {
     invalid('before must be later than after.')
   const q = single('q').trim()
   const filtered =
-    filters.from.length + filters.mentions.length + filters.in.length + filters.has.length > 0 ||
+    filters.from.length +
+      filters.mentions.length +
+      filters.in.length +
+      (!('error' in selection) ? selection.channelTags.length : 0) +
+      filters.has.length >
+      0 ||
     !!filters.author ||
     before !== undefined ||
     after !== undefined
@@ -61,9 +69,10 @@ export default defineEventHandler(async (event) => {
   const limit = rawLimit ? Number(rawLimit) : 50
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     invalid('limit must be between 1 and 100.')
-  const visible = session.bootstrap.conversations
-  if (filters.in.some((id) => !visible.some((c) => c.id === id)))
+  const held = session.bootstrap.conversations
+  if (filters.in.some((id) => !held.some((c) => c.id === id)))
     throw createError({ statusCode: 404, message: 'Conversation not found.' })
+  const visible = 'error' in selection ? [] : held.filter((c) => selected(c, selection))
   const member = (id: string) =>
     session.bootstrap.members.find((m) => m.id === id) ??
     (session.bootstrap.user.id === id ? session.bootstrap.user : undefined)

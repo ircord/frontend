@@ -1,4 +1,8 @@
-import { ForbiddenError, updateChannelSettings } from '../../../../utils/demo-store'
+import {
+  ChannelSettingError,
+  ForbiddenError,
+  updateChannelSettings,
+} from '../../../../utils/demo-store'
 export default defineEventHandler(async (event) => {
   try {
     return updateChannelSettings(
@@ -9,6 +13,8 @@ export default defineEventHandler(async (event) => {
   } catch (error) {
     if (error instanceof ForbiddenError)
       throw createError({ statusCode: 403, statusMessage: error.message })
+    if (error instanceof ChannelSettingError)
+      throw createError({ statusCode: 422, statusMessage: error.message })
     routeError(error)
   }
 })

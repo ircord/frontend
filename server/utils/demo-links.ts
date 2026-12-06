@@ -10,6 +10,7 @@ import type { LinkCard, LinkKind, LinkPage, LinkSource, Message } from '../../sh
 import { stripFormatting } from '../../shared/utils/irc'
 import { textOutsideCode } from '../../shared/utils/masked-links'
 import type { DemoSession } from './demo-store'
+import { selected, type DemoSelection } from './demo-channel-tags'
 
 interface Found {
   url: string
@@ -113,6 +114,8 @@ export function listLinks(
     /** Posted at or after (ms since the epoch), or before; 0 leaves that end open. */
     since: number
     until: number
+    /** Server-wide view participation, channel tags and sensitivity, as Go selects them. */
+    selection?: DemoSelection
   },
   cursor: string,
   limit: number,
@@ -122,7 +125,8 @@ export function listLinks(
     (c) =>
       c.kind === 'channel' &&
       (!filter.conversations.length || filter.conversations.includes(c.id)) &&
-      (!filter.network || c.networkId === filter.network),
+      (!filter.network || c.networkId === filter.network) &&
+      (!filter.selection || selected(c, filter.selection)),
   )
   const q = filter.q.toLowerCase()
   const posts: { message: Message; link: Found; networkId: string }[] = []
