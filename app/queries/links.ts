@@ -7,6 +7,7 @@ import {
   type LinkEvent,
   type LinkFilter,
 } from '../../shared/utils/link-catalog'
+import { searchKeyHasChannelTag } from '../composables/search/search-source'
 
 export {
   LINKS_PAGE,
@@ -88,7 +89,13 @@ export const channelTagsQuery = defineQueryOptions({
 export function viewsChanged(cache: QueryCache) {
   linksChanged(cache)
   void cache.invalidateQueries({ key: ['channel-tags'] }).catch(() => {})
-  void cache.invalidateQueries({ key: ['search', 'messages'] }).catch(() => {})
+  // Only searches with a channel-tag: filter depend on classification; others keep their pages.
+  void cache
+    .invalidateQueries({
+      key: ['search', 'messages'],
+      predicate: (entry) => searchKeyHasChannelTag(entry.key),
+    })
+    .catch(() => {})
 }
 
 /**

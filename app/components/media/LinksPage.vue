@@ -30,9 +30,10 @@ import { hasChannelTag, MAX_CHANNEL_TAGS } from '../../../shared/utils/search-fi
  * tag, type, network, host and the days they were posted. Built from your own history on the
  * server, so a card only ever names posts you can read; nothing is fetched to build it.
  *
- * Without chosen channels this is the server-wide view: secret, private and invite-only channels
- * stay out unless their operators include them, and NSFW channels stay out until Include NSFW
- * is on. Its channel tags and Include NSFW are stored with your preferences.
+ * Without chosen channels this is the server-wide view: secret, private, invite-only and keyed
+ * channels, and channels whose modes aren't confirmed yet, stay out unless their operators include
+ * them, and NSFW channels stay out until Include NSFW is on. Its channel tags and Include NSFW
+ * are stored with your preferences.
  */
 const props = defineProps<{ conversationId?: string }>()
 const emit = defineEmits<{ close: []; open: [source: LinkSource] }>()
@@ -96,19 +97,24 @@ watch(
     if (serverWide.value) chosenTags.value = [...tags]
   },
 )
+// Back from chosen channels to the server-wide view: its stored tags apply again.
+watch(serverWide, (on) => {
+  if (on) chosenTags.value = [...stored.value.channelTags]
+})
 function setTags(tags: string[]) {
   chosenTags.value = tags
   if (serverWide.value) store({ channelTags: tags })
 }
 const includeNsfw = computed(() => stored.value.includeNsfw)
 const { query: tagList, tags: serverTags, tagName, channelsWith } = useChannelTags()
-/** Tags the server still offers; while its list loads, the chosen ones as they are. */
+/**
+ * Tags the server still offers. While its list loads or can't be read, the chosen ones as they
+ * are: the server checks them and explains a tag it doesn't know.
+ */
 const activeTags = computed(() =>
   tagList.data.value
     ? chosenTags.value.filter((id) => serverTags.value.some((tag) => tag.id === id))
-    : tagList.error.value
-      ? []
-      : chosenTags.value,
+    : chosenTags.value,
 )
 /** No channel you're in has one of the chosen tags, so nothing can match. */
 const noTaggedChannel = computed(
@@ -308,7 +314,11 @@ const field = ref<{ focus: () => void; start: (key: string) => void } | null>(nu
 const linkKeys = computed<TagKey[]>(() =>
   [
     { key: 'in', icon: 'hash', show: channels.value.length > 1 },
-    { key: 'channel-tag', icon: 'tag', show: serverTags.value.length > 0 },
+    {
+      key: 'channel-tag',
+      icon: 'tag',
+      show: serverTags.value.some((tag) => tag.conversationIds.length > 0),
+    },
     { key: 'network', icon: 'globe', show: networks.value.length > 1 && !picked.value.length },
     { key: 'type', icon: 'attachment', show: true },
     { key: 'host', icon: 'link', show: true },
@@ -325,7 +335,8 @@ const linkKeys = computed<TagKey[]>(() =>
 )
 const linkChips = computed<TagChip[]>(() => [
   ...picked.value.map((value) => ({ key: 'in', value })),
-  ...chosenTags.value.map((value) => ({ key: 'channel-tag', value })),
+  // A chip only for a tag the request applies.
+  ...activeTags.value.map((value) => ({ key: 'channel-tag', value })),
   ...(network.value && !picked.value.length ? [{ key: 'network', value: network.value }] : []),
   ...kinds.value.map((value) => ({ key: 'type', value })),
   ...(hostInput.value ? [{ key: 'host', value: hostInput.value }] : []),
@@ -368,19 +379,27 @@ function linkSuggest(key: string, q: string): TagSuggestion[] {
         }))
     case 'channel-tag':
       if (chosenTags.value.length >= MAX_CHANNEL_TAGS) return []
-      return serverTags.value
-        .filter((tag) => !chosenTags.value.includes(tag.id) && matches(tagName(tag.id)))
-        .map((tag) => ({
-          id: `channel-tag-${tag.id}`,
-          label: tagName(tag.id),
-          detail: t(
-            'collectionsUi.links.tagChannels',
-            { count: n(tag.conversationIds.length) },
-            tag.conversationIds.length,
-          ),
-          icon: 'tag',
-          value: tag.id,
-        }))
+      return (
+        serverTags.value
+          // Only tags that some of your channels have.
+          .filter(
+            (tag) =>
+              tag.conversationIds.length > 0 &&
+              !chosenTags.value.includes(tag.id) &&
+              matches(tagName(tag.id)),
+          )
+          .map((tag) => ({
+            id: `channel-tag-${tag.id}`,
+            label: tagName(tag.id),
+            detail: t(
+              'collectionsUi.links.tagChannels',
+              { count: n(tag.conversationIds.length) },
+              tag.conversationIds.length,
+            ),
+            icon: 'tag',
+            value: tag.id,
+          }))
+      )
     case 'network':
       return networks.value
         .filter((n) => n.id !== network.value && matches(n.name))

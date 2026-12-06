@@ -47,15 +47,25 @@ const field = ref<{ focus: () => void; start: (key: string) => void } | null>(nu
 
 // The main filters are in the idle menu; before:, after:, author: and channel-tag: work when typed.
 const shortlist: string[] = ['from', 'mentions', 'in', 'has', 'on']
-const channelTags = useChannelTags()
+// A conversation's own search offers no channel-tag:, so it doesn't ask for the tag list.
+const channelTags = useChannelTags(() => !props.exclude.includes('channel-tag'))
+// Chosen tags that the server's list no longer offers would be refused: drop them, as Links does.
+watch([channelTags.tags, () => filters.value.channelTags], ([tags, chosen]) => {
+  if (!channelTags.query.data.value || !chosen?.length) return
+  const offered = chosen.filter((id) => tags.some((tag) => tag.id === id))
+  if (offered.length !== chosen.length) filters.value = { ...filters.value, channelTags: offered }
+})
 /** `channel-tag` names its messages `channelTag…`. */
 const messageKey = (key: string) =>
   key.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())
 const keys = computed<TagKey[]>(() =>
   filterKeys
     .filter((k) => !props.exclude.includes(k.key))
-    // Channel tags work only when the server offers some.
-    .filter((k) => k.key !== 'channel-tag' || channelTags.tags.value.length > 0)
+    // Channel tags work only when some of your channels have one.
+    .filter(
+      (k) =>
+        k.key !== 'channel-tag' || channelTags.tags.value.some((t) => t.conversationIds.length),
+    )
     .map((k) => ({
       key: k.key,
       icon: k.icon,
@@ -110,18 +120,22 @@ function suggest(key: string, q: string): TagSuggestion[] {
     case 'channel-tag': {
       const chosen = filters.value.channelTags ?? []
       if (chosen.length >= MAX_CHANNEL_TAGS) return []
-      return channelTags.tags.value
-        .filter(
-          (tag) =>
-            !chosen.includes(tag.id) &&
-            (!q || channelTags.tagName(tag.id).toLowerCase().includes(q)),
-        )
-        .map((tag) => ({
-          id: `channel-tag-${tag.id}`,
-          label: channelTags.tagName(tag.id),
-          icon: 'tag',
-          value: tag.id,
-        }))
+      return (
+        channelTags.tags.value
+          // Only tags that some of your channels have.
+          .filter(
+            (tag) =>
+              tag.conversationIds.length > 0 &&
+              !chosen.includes(tag.id) &&
+              (!q || channelTags.tagName(tag.id).toLowerCase().includes(q)),
+          )
+          .map((tag) => ({
+            id: `channel-tag-${tag.id}`,
+            label: channelTags.tagName(tag.id),
+            icon: 'tag',
+            value: tag.id,
+          }))
+      )
     }
     case 'has':
       return searchHasKinds

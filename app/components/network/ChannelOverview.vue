@@ -67,24 +67,54 @@ function changeShared(changes: ChannelSettingsChange) {
 
 // ---- Channel tags and server-wide views -----------------------------------------------------
 const { tags: serverTags, tagName } = useChannelTags()
-const tags = computed(() => shared.value?.tags ?? [])
+const tagsHeadingId = useId()
+const sharedTags = computed(() => shared.value?.tags ?? [])
+/**
+ * Each change replaces the whole tag list, so quick toggles build on the list still being
+ * sent, not on the last one the server confirmed. Cleared once nothing is in flight and the
+ * channel's tags arrive (or a change failed).
+ */
+const pendingTags = ref<string[]>()
+let tagChanges = 0
+const tags = computed(() => pendingTags.value ?? sharedTags.value)
+const sameTags = (a: readonly string[], b: readonly string[]) =>
+  [...a].sort().join(',') === [...b].sort().join(',')
+watch(sharedTags, () => {
+  if (!tagChanges) pendingTags.value = undefined
+})
 const serverViews = computed<ServerViews>(() => shared.value?.serverViews ?? 'auto')
 /** The server's tags, and any tag this channel still has that the list no longer offers. */
 const tagOptions = computed(() => [
   ...new Set([...serverTags.value.map((tag) => tag.id), ...tags.value]),
 ])
-function toggleTag(id: string) {
-  const next = tags.value.includes(id) ? tags.value.filter((t) => t !== id) : [...tags.value, id]
-  void changeShared({ tags: [...next].sort() })
+async function toggleTag(id: string) {
+  const next = (
+    tags.value.includes(id) ? tags.value.filter((t) => t !== id) : [...tags.value, id]
+  ).sort()
+  const request = changeShared({ tags: next })
+  if (!request) return
+  pendingTags.value = next
+  tagChanges++
+  let failed = false
+  try {
+    await request
+  } catch {
+    failed = true
+  } finally {
+    tagChanges--
+    if (!tagChanges && (failed || sameTags(sharedTags.value, next))) pendingTags.value = undefined
+  }
 }
-/** What the settings above mean for you, from the server's own answer (inServerViews). */
+/**
+ * What the settings above mean for you, from the server's own answer (inServerViews). The
+ * client can't tell a hidden channel from one whose modes aren't confirmed yet, so one
+ * sentence names both.
+ */
 const participation = computed(() => {
   if (!shared.value) return ''
   if (props.c.inServerViews) return t('collectionsUi.channel.overview.inServerViews')
   if (serverViews.value === 'exclude') return t('collectionsUi.channel.overview.outExcluded')
-  if (serverViews.value === 'auto' && /[spik]/.test(props.c.modes ?? ''))
-    return t('collectionsUi.channel.overview.outHidden')
-  return t('collectionsUi.channel.overview.outUnknown')
+  return t('collectionsUi.channel.overview.outHidden')
 })
 
 const leaveChannel = useLeaveChannel()
@@ -294,16 +324,14 @@ const rankName = (prefix: string) =>
         </SettingRow>
         <div class="setting-row channel-tags grid gap-2.5">
           <span class="setting-copy flex flex-col gap-[1px] min-w-0"
-            ><strong id="channel-tags-heading">{{
-              t('collectionsUi.channel.overview.tags')
-            }}</strong
+            ><strong :id="tagsHeadingId">{{ t('collectionsUi.channel.overview.tags') }}</strong
             ><small>{{ t('collectionsUi.channel.overview.tagsHelp') }}</small></span
           >
           <div
             v-if="tagOptions.length"
             class="flex flex-wrap gap-1.5"
             role="group"
-            :aria-label="t('collectionsUi.channel.overview.tagsLabel')"
+            :aria-labelledby="tagsHeadingId"
           >
             <button
               v-for="id in tagOptions"

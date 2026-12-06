@@ -40,6 +40,15 @@ export const emptyFilters = (): SearchFilters => ({
 export const MAX_CHANNEL_TAGS = 8
 /** A channel tag ID, as the server's tag list defines them. */
 export const CHANNEL_TAG_ID = /^[a-z0-9][a-z0-9-]{0,23}$/
+/** Like the backend: a well-formed ID that isn't reserved (nsfw, sfw, all, none, nsfw-…). */
+export const validChannelTag = (id: string) =>
+  CHANNEL_TAG_ID.test(id) && !['nsfw', 'sfw', 'all', 'none'].includes(id) && !id.startsWith('nsfw-')
+/** Stored channel tag IDs as the backend keeps them: valid, distinct, at most eight. */
+export function channelTagIds(values: unknown): string[] {
+  if (!Array.isArray(values)) return []
+  const valid = values.filter((id): id is string => typeof id === 'string' && validChannelTag(id))
+  return [...new Set(valid)].slice(0, MAX_CHANNEL_TAGS)
+}
 
 export const filterCount = (f: SearchFilters) =>
   f.from.length +
@@ -301,9 +310,7 @@ export function sanitizeRecent(value: unknown): RecentSearch[] {
           from: strings(f.from),
           mentions: strings(f.mentions),
           in: strings(f.in),
-          channelTags: strings(f.channelTags)
-            .filter((id) => CHANNEL_TAG_ID.test(id))
-            .slice(0, MAX_CHANNEL_TAGS),
+          channelTags: channelTagIds(f.channelTags),
           has: strings(f.has).filter((k): k is SearchHas => kinds.includes(k)),
           before: day(f.before),
           after: day(f.after),

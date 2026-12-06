@@ -1,4 +1,5 @@
 import { useQuery } from '@pinia/colada'
+import type { MaybeRefOrGetter } from 'vue'
 import { channelTagsQuery } from '../../queries/links'
 
 /** A channel tag's name: built-in tags are translated, other tags show their ID. */
@@ -9,11 +10,11 @@ export function useChannelTagName() {
 
 /**
  * The server's channel tags (GET /api/v1/channel-tags) with your joined channels that have
- * each one, and their names.
+ * each one, and their names. `enabled` false skips the request where no tag filter is offered.
  */
-export function useChannelTags() {
+export function useChannelTags(enabled: MaybeRefOrGetter<boolean> = true) {
   const tagName = useChannelTagName()
-  const query = useQuery(channelTagsQuery)
+  const query = useQuery(() => ({ ...channelTagsQuery, enabled: toValue(enabled) }))
   const tags = computed(() => query.data.value?.tags ?? [])
   /** Your joined channels with one of these tags. */
   const channelsWith = (ids: readonly string[]) =>

@@ -6,6 +6,7 @@
 import { emptySpeechService, sanitizeSpeechService, type SpeechService } from './speech-service'
 import { sanitizeShortcuts, type ShortcutOverrides } from './utils/shortcuts'
 import { sanitizeSidebarOrder, type SidebarOrder } from './utils/sidebar-order'
+import { channelTagIds } from './utils/search-filter'
 
 export interface ClientPreferences {
   /** Startup choice follows the account; the last viewed conversation stays on this device. */
@@ -68,9 +69,6 @@ export const defaultPreferences: ClientPreferences = {
 /** A view's filters when none are stored: every channel tag, NSFW left out. */
 export const defaultContentView: ContentView = { channelTags: [], includeNsfw: false }
 const objectId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/
-const channelTagId = /^[a-z0-9][a-z0-9-]{0,23}$/
-const reservedTag = (id: string) =>
-  ['nsfw', 'sfw', 'all', 'none'].includes(id) || id.startsWith('nsfw-')
 
 /** Like the backend: up to 20 views, each with up to 8 distinct, well-formed tag IDs. */
 export function sanitizeContentViews(input: unknown): Record<string, ContentView> {
@@ -82,16 +80,10 @@ export function sanitizeContentViews(input: unknown): Record<string, ContentView
       .slice(0, 20)
       .map(([view, raw]) => {
         const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-        const tags = Array.isArray(v.channelTags) ? v.channelTags : []
-        const channelTags = [
-          ...new Set(
-            tags.filter(
-              (id): id is string =>
-                typeof id === 'string' && channelTagId.test(id) && !reservedTag(id),
-            ),
-          ),
-        ].slice(0, 8)
-        return [view, { channelTags, includeNsfw: v.includeNsfw === true }]
+        return [
+          view,
+          { channelTags: channelTagIds(v.channelTags), includeNsfw: v.includeNsfw === true },
+        ]
       }),
   )
 }

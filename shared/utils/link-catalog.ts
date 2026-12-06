@@ -114,6 +114,7 @@ export const linkQueryParams = (filter: LinkFilter, cursor?: string) => {
 
 /** The parts of a conversation that decide whether server-wide views list it. */
 interface ViewClassification {
+  party?: unknown
   joined?: boolean
   modes?: string
   inServerViews?: boolean
@@ -123,9 +124,13 @@ interface ViewClassification {
 /**
  * Whether a conversation update can change what server-wide views and tag filters list: its
  * tags, participation, sensitivity, channel modes or membership changed, or its shared settings
- * are no longer known. The views then ask the server again.
+ * became known or are no longer known. The views then ask the server again. Parties, and
+ * channels whose settings stay unknown, are never in server scope or a tag filter: their
+ * updates change nothing listed.
  */
 export function viewsAffected(previous: ViewClassification | undefined, next: ViewClassification) {
+  if (next.party) return false
+  if (!next.channelSettings && !previous?.channelSettings) return false
   if (!next.channelSettings || !previous?.channelSettings) return true
   const a = previous.channelSettings
   const b = next.channelSettings
