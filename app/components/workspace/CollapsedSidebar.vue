@@ -62,6 +62,12 @@ const tools = computed(() => [
       ]
     : []),
   {
+    label: t('workspaceUi.sidebar.gallery'),
+    path: '/gallery',
+    icon: 'image',
+    action: () => actions.gallery(),
+  },
+  {
     label: t('workspaceUi.sidebar.server'),
     path: '/server',
     icon: 'terminal',

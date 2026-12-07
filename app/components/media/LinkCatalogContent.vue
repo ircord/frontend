@@ -1,14 +1,7 @@
 <script setup lang="ts">
-import { useQueryCache } from '@pinia/colada'
-import type { Attachment, LinkCard, LinkSource, MessagePage } from '../../../shared/types/chat'
-import { messagesQuery } from '../../queries/chat'
+import type { LinkCard, LinkSource } from '../../../shared/types/chat'
 import { linkTitle, openableLink } from '../../../shared/utils/link-catalog'
-import {
-  attachmentMediaAsset,
-  linkMediaReasonKey,
-  messageAttachments,
-  publicMediaURL,
-} from '../../../shared/utils/link-media'
+import { linkMediaReasonKey, publicMediaURL } from '../../../shared/utils/link-media'
 import { maskedLinkLabels } from '../../../shared/utils/masked-links'
 import { parseMessageLink } from '../../../shared/utils/message-links'
 import { offlineStatus } from '../../utils/offline-archive'
@@ -39,17 +32,7 @@ const $t = t
 const { full, day, time } = useTimeFormat()
 const when = (iso: string) => `${day(iso)} ${time(iso)}`
 
-const conversation = (id: string) => chat.data?.conversations.find((c) => c.id === id)
-const networkName = (id: string) =>
-  chat.data?.networks.find((n) => n.id === id)?.name ?? t('mediaUi.linkCatalog.unknownNetwork')
-const place = (s: LinkSource) => {
-  const c = conversation(s.conversationId)
-  return c ? `#${c.name}` : t('mediaUi.linkCatalog.closedChannel')
-}
-const author = (s: LinkSource) =>
-  chat.member(s.senderId, s.networkId)?.displayName ||
-  chat.member(s.senderId, s.networkId)?.nick ||
-  t('mediaUi.linkCatalog.unknownAuthor')
+const { networkName, place, author } = useLinkSourceLabels()
 const latest = computed(() => props.card.sources[0])
 /** What the post said besides the link itself. A masked link reads as its text. */
 const remark = computed(() => {
@@ -60,49 +43,7 @@ const remark = computed(() => {
     .trim()
 })
 
-const queryCache = useQueryCache()
-const catalogAttachment = computed<Attachment | undefined>(() => {
-  const src = latest.value
-  if (src) {
-    const page = queryCache.getQueryData<MessagePage>(messagesQuery(src.conversationId).key)
-    const msg = page?.items.find((item) => item.id === src.messageId)
-    if (msg) {
-      const target = publicMediaURL(props.card.url)
-      const found = messageAttachments(msg).find(
-        (item) => publicMediaURL(item.url) === target || item.url === props.card.url,
-      )
-      if (found) return found
-    }
-  }
-  try {
-    const parsed = new URL(props.card.url)
-    const match = parsed.pathname.match(/\/files\/[0-9a-f]{32}\/[0-9a-f]{48}\/([^/?#]+)$/i)
-    if (match?.[1]) {
-      const name = decodeURIComponent(match[1])
-      const asset = attachmentMediaAsset(
-        { alt: '', name, url: props.card.url, width: 0, height: 0 },
-        window.location.href,
-      )
-      if (asset) {
-        return {
-          alt: '',
-          name,
-          url: asset.url,
-          contentType: asset.contentType,
-          width: 0,
-          height: 0,
-        }
-      }
-    }
-  } catch {
-    // Ignore malformed URLs.
-  }
-  return undefined
-})
-
-// Metadata can arrive ahead of scrolling; actual players use the smaller render zone.
 const root = ref<HTMLElement | null>(null)
-const { preload, visible } = useEmbedVisibility(root)
 const instanceOrigin = useInstanceOrigin()
 const messageLink = computed(() => parseMessageLink(props.card.url, instanceOrigin()))
 /** The timeline's embed for the newest post, in the catalog's fixed 16:9 box. */
@@ -113,18 +54,14 @@ const {
   content,
   expired,
   pending,
-} = useEmbed({
-  url: () => props.card.url,
-  message: () =>
-    latest.value
-      ? { id: latest.value.messageId, conversationId: latest.value.conversationId }
-      : undefined,
   attachment: catalogAttachment,
+  preload,
+} = useCatalogEmbed(
+  () => props.card,
+  root,
   // A link to a message in this app shows that message, never a preview of the app's page.
-  nearby: () => !messageLink.value && preload.value,
-  visible,
-  surface: 'catalog',
-})
+  () => !messageLink.value,
+)
 /**
  * A still picture carries the site and title on it, Hibiki style. Videos keep their controls
  * clear, and generated cards and players already show their own text.

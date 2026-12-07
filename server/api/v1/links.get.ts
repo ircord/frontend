@@ -32,6 +32,7 @@ export default defineEventHandler(async (event) => {
       },
       typeof q.cursor === 'string' ? q.cursor : '',
       Math.min(50, Math.max(1, Number(q.limit) || 30)),
+      getRequestURL(event).origin,
     )
   } catch (error) {
     routeError(error)

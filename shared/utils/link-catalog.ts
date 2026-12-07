@@ -300,3 +300,29 @@ export function countPosted(
       n += count
   return n
 }
+
+/** What the client knows about one source of a card. */
+export interface SourceClassification {
+  /** You show NSFW content from the source's server. */
+  optedIn: boolean
+  /** The source channel is NSFW (true), not NSFW (false), or not known (undefined). */
+  nsfw: boolean | undefined
+}
+
+/**
+ * Whether a card stays covered until you reveal it: `nsfw` when a source is in an NSFW channel,
+ * `unknown` when a source's channel isn't classified yet, null when it can show. A source on a
+ * server whose NSFW content you show never covers the card. A card without sources is unknown.
+ */
+export function cardSensitivity(
+  sources: readonly SourceClassification[],
+): 'nsfw' | 'unknown' | null {
+  if (!sources.length) return 'unknown'
+  let unknown = false
+  for (const source of sources) {
+    if (source.optedIn || source.nsfw === false) continue
+    if (source.nsfw === true) return 'nsfw'
+    unknown = true
+  }
+  return unknown ? 'unknown' : null
+}

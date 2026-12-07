@@ -9,6 +9,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 - Channel operators can tag a channel as News or Gallery and choose whether it appears in server-wide views. Links then lists your server-wide channels, with a channel tag filter and an Include NSFW switch that it remembers. Secret, private, invite-only and password-protected channels stay out unless their operators include them or you choose them. NSFW channels stay out until you turn on Include NSFW. Search accepts `channel-tag:`, and the channel guide shows each channel's tags.
 - News lists the stories posted in channels tagged News as a feed, with each story's headline, site, summary, picture, time and channel. Open it from the sidebar for all your server-wide news channels, or from a news channel's header for that channel. In the sidebar's feed, NSFW channels stay out until you turn on Include NSFW.
+- Gallery shows the images and GIFs from your channels tagged Gallery as a wall of pictures. Open it from the sidebar, or from a channel's header to see only that channel's images. Gallery has its own Include NSFW switch, and pictures from NSFW channels stay covered until you select them or show NSFW content.
 
 ## v0.17.0 — 2026-12-02
 

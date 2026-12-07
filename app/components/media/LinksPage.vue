@@ -1,6 +1,5 @@
 <script setup lang="ts" vapor>
-import { useQuery } from '@pinia/colada'
-import type { LinkCard, LinkKind, LinkSource } from '../../../shared/types/chat'
+import type { LinkKind, LinkSource } from '../../../shared/types/chat'
 import type { TagChip, TagKey, TagSuggestion } from '../shared/TagQueryField.vue'
 import {
   channelChoiceLabel,
@@ -8,19 +7,8 @@ import {
   linkDateRange,
   linkHostFilter,
   linkKinds,
-  linkRangeOpen,
 } from '../../../shared/utils/link-catalog'
-import {
-  linkQueryParams,
-  linksListed,
-  linksQuery,
-  linksRevision,
-  linksClassificationOverrides,
-  updateLinkClassifications,
-  postedIn,
-  type LinkFilter,
-} from '../../queries/links'
-import { useCursorPages } from '../../composables/shared/useCursorPages'
+import type { LinkFilter } from '../../queries/links'
 import { defaultContentView, type ContentView } from '../../../shared/preferences'
 import { hasChannelTag, MAX_CHANNEL_TAGS } from '../../../shared/utils/search-filter'
 
@@ -193,70 +181,8 @@ function clearFilters() {
   network.value = ''
   if (chosenTags.value.length) setTags([])
 }
-const first = useQuery(() => linksQuery(filter.value))
-
-// Retained sources stay gated until a request started after their update succeeds.
-watch(
-  [linksRevision, filter],
-  async ([revision]) => {
-    if (!linksClassificationOverrides.size) return
-    try {
-      await first.refetch()
-      if (!first.error.value && first.data.value)
-        updateLinkClassifications(first.data.value, revision)
-    } catch {
-      // Keep unknown sources gated until a later successful refresh.
-    }
-  },
-  { immediate: true },
-)
-
-/** Pages after the first, loaded on demand; dropped whenever the listing may have changed. */
-const { items, cursor, loadMore, loadingMore, moreError, reset } = useCursorPages<LinkCard>({
-  firstPage: first.data,
-  resetOn: [filter, linksRevision],
-  itemKey: (card) => card.identity,
-  load: async (cursor, signal) => {
-    const revision = linksRevision.value
-    const page = await apiClient().links(linkQueryParams(filter.value, cursor), signal)
-    updateLinkClassifications(page, revision)
-    return page
-  },
-})
-/**
- * Links posted in the shown channels since the first page loaded: counted when it loads (also
- * from the cache, which then refreshes), so the offer never covers links already listed.
- */
-const networkOf = (id: string) => chat.data?.conversations.find((c) => c.id === id)?.networkId
-const postedAtLoad = ref(postedIn(filter.value, networkOf, listed))
-watch(
-  () => first.data.value,
-  () => (postedAtLoad.value = postedIn(filter.value, networkOf, listed)),
-)
-// A range that already ended can't gain new posts, so it never offers them.
-const newPosted = computed(
-  () =>
-    linkRangeOpen(filter.value.until) &&
-    postedIn(filter.value, networkOf, listed) > postedAtLoad.value,
-)
-/** Shows links posted since the list loaded, from the top. */
-function showNew() {
-  reset()
-  void first.refetch()
-}
-
-// The posts this view lists, so the chat store refreshes it when one of them changes.
-watch(
-  items,
-  (list) => {
-    linksListed.set(
-      'links',
-      list.flatMap((card) => card.sources.map((source) => source.messageId)),
-    )
-  },
-  { immediate: true },
-)
-onBeforeUnmount(() => linksListed.release('links'))
+const { first, items, cursor, loadMore, loadingMore, moreError, newPosted, showNew } =
+  useCatalogListing({ view: 'links', filter: () => filter.value, listed })
 const loading = computed(
   () =>
     typed.value !== debounced.value ||

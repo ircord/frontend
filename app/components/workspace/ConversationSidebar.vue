@@ -280,6 +280,18 @@ const drafts = computed(() => draftCount(chat.drafts))
             $t('workspaceUi.sidebar.news')
           }}</span></ConversationLink
         >
+        <ConversationLink
+          class="gallery-link"
+          :active="route.path === '/gallery'"
+          :aria-label="$t('workspaceUi.sidebar.gallery')"
+          @click="actions.gallery()"
+          ><AppIcon
+            name="image"
+            :size="15"
+          /><span class="flex-1 truncate">{{
+            $t('workspaceUi.sidebar.gallery')
+          }}</span></ConversationLink
+        >
         <ChannelGuideNotice @open="emit('join')" />
         <div class="mt-1 flex items-center">
           <ConversationLink

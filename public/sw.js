@@ -71,7 +71,7 @@ async function respond(request) {
 // Other same-origin pages, such as the backend's /docs API reference, pass through and are never
 // stored as the app shell. The check reads this literal from one line.
 // prettier-ignore
-const APP_ROUTES = /^\/(?:(?:channel|dm|server)(?:\/[^/]*)?|drafts|inbox|links|news|saved|search)?\/?$/
+const APP_ROUTES = /^\/(?:(?:channel|dm|server)(?:\/[^/]*)?|desktop\/(?:confirm|sign-in|unlock)|drafts|gallery|inbox|links|news|saved|search)?\/?$/
 
 /** The page: try the network briefly, fall back to the last good copy when offline. */
 async function page(request) {

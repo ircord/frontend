@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">
+  <rect width="480" height="480" fill="#1d1b2f"/>
+  <g transform="translate(240 240)">
+    <g>
+      <circle r="150" fill="none" stroke="#4a4370" stroke-width="28"/>
+      <path d="M0 -150 A150 150 0 0 1 150 0" fill="none" stroke="#f08a5d" stroke-width="28" stroke-linecap="round"/>
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1.6s" repeatCount="indefinite"/>
+    </g>
+    <circle r="48" fill="#b83b5e">
+      <animate attributeName="r" values="40;60;40" dur="1.6s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg>

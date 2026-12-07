@@ -1,11 +1,13 @@
 /**
- * Demo counterpart of the backend's link previews, for the demo's news fixtures only: known
- * publishers with a headline, summary and picture, and an unknown blog with a headline but no
- * picture. Other links get no preview, as before. Pictures are local files, so the demo fetches
+ * Demo counterpart of the backend's link previews, for the demo's news and Gallery fixtures
+ * only: known publishers with a headline, summary and picture, an unknown blog with a headline
+ * but no picture, and the Gallery pictures (see demo-gallery). Other links get no preview. Pictures are local files, so the demo fetches
  * nothing from other sites.
  */
 import type { components } from '../../shared/generated/api'
 import type { DemoSession } from './demo-store'
+import { demoPicture } from './demo-gallery'
+import { uploadAddresses } from './demo-links'
 
 type LinkMediaResponse = components['schemas']['LinkMediaResponse']
 
@@ -49,8 +51,33 @@ export function demoLinkMedia(
   origin: string,
 ): LinkMediaResponse | undefined {
   const message = session.messages[conversationId]?.find((m) => m.id === messageId)
+  if (!message) return undefined
+  // An upload previews as itself, as in Go (see uploadAddresses).
+  const uploads = message.attachments ?? (message.attachment ? [message.attachment] : [])
+  const upload = uploads.find((_, i) => uploadAddresses(message, origin)[i] === url)
+  if (
+    upload &&
+    (upload.contentType?.startsWith('image/') || /\.(png|jpe?g|webp|avif|gif)$/i.test(upload.url))
+  )
+    return {
+      kind: 'media',
+      provider: 'image',
+      url,
+      title: upload.name,
+      assets: [
+        {
+          kind: 'image',
+          url,
+          ...(upload.contentType ? { contentType: upload.contentType } : {}),
+          ...(upload.width && upload.height ? { width: upload.width, height: upload.height } : {}),
+        },
+      ],
+    }
+  if (!message.text.includes(url)) return undefined
+  const picture = demoPicture(url, origin)
+  if (picture) return picture
   const preview = previews[url]
-  if (!message?.text.includes(url) || !preview) return undefined
+  if (!preview) return undefined
   return {
     kind: 'card',
     provider: 'demo',

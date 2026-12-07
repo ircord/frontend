@@ -9,6 +9,7 @@ import {
 } from '../../shared/utils/link-catalog'
 import { ListedPosts } from '../../shared/utils/listed-posts'
 import { searchKeyHasChannelTag } from '../composables/search/search-source'
+import { hasPicture } from '../../shared/utils/gallery'
 
 export {
   LINKS_PAGE,
@@ -46,6 +47,8 @@ export const linksQuery = defineQueryOptions((filter: LinkFilter) => ({
  * after its list loaded in the channels it shows, without moving what is being read.
  */
 export const linksPosted = reactive(new Map<string, number>())
+/** Of those, the posts with an image or a GIF in each channel, for the Gallery's offer. */
+export const picturesPosted = reactive(new Map<string, number>())
 /** Bumped when listed content may be gone (a deleted post, a removed network or channel). */
 export const linksRevision = ref(0)
 /** Retained conversations with changed settings need a fresh source classification. */
@@ -117,14 +120,17 @@ export function linksMessage(
     deleted: message.deleted,
     listed: linksListed.has(message.id),
   })
-  if (effect === 'posted')
-    linksPosted.set(message.conversationId, (linksPosted.get(message.conversationId) ?? 0) + 1)
-  else if (effect === 'changed') linksChanged(cache)
+  if (effect === 'posted') {
+    const id = message.conversationId
+    linksPosted.set(id, (linksPosted.get(id) ?? 0) + 1)
+    if (hasPicture(message)) picturesPosted.set(id, (picturesPosted.get(id) ?? 0) + 1)
+  } else if (effect === 'changed') linksChanged(cache)
 }
 
-/** New link posts in what a view shows (see countPosted). */
+/** New link posts in what a view shows (see countPosted); `posted` picks the counter. */
 export const postedIn = (
   filter: LinkFilter,
   networkOf: (conversationId: string) => string | undefined,
   listed?: (conversationId: string) => boolean,
-) => countPosted(linksPosted, filter.conversations, filter.network, networkOf, listed)
+  posted: ReadonlyMap<string, number> = linksPosted,
+) => countPosted(posted, filter.conversations, filter.network, networkOf, listed)

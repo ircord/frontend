@@ -99,6 +99,7 @@
       "draftsEmpty": "Drafts and outbox",
       "links": "Links",
       "news": "News",
+      "gallery": "Gallery",
       "server": "Server",
       "networkOptions": "Network options",
       "unreadOnlyHelp": "Show only conversations with unread messages",
@@ -151,6 +152,7 @@
       "searchChannel": "Search #{channel}",
       "searchConversation": "Search this conversation",
       "news": "News in #{channel}",
+      "gallery": "Gallery of #{channel}",
       "members": "Members",
       "conversationOptions": "Conversation options"
     },
@@ -662,6 +664,10 @@
       "news": {
         "title": "News",
         "description": "Read stories shared in your IRCord news channels."
+      },
+      "gallery": {
+        "title": "Gallery",
+        "description": "Browse images shared in your IRCord channels."
       },
       "pageTitle": "{title} · IRCord",
       "logo": "IRCord logo"

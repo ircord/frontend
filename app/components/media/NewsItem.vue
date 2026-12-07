@@ -28,17 +28,7 @@ const ago = (iso: string) =>
   relativeTime(iso, Date.now(), locale.value, (key, values) =>
     t(`mediaUi.devices.${key}`, values ?? {}),
   )
-const conversation = (id: string) => chat.data?.conversations.find((c) => c.id === id)
-const networkName = (id: string) =>
-  chat.data?.networks.find((x) => x.id === id)?.name ?? t('mediaUi.linkCatalog.unknownNetwork')
-const place = (s: LinkSource) => {
-  const c = conversation(s.conversationId)
-  return c ? `#${c.name}` : t('mediaUi.linkCatalog.closedChannel')
-}
-const author = (s: LinkSource) =>
-  chat.member(s.senderId, s.networkId)?.displayName ||
-  chat.member(s.senderId, s.networkId)?.nick ||
-  t('mediaUi.linkCatalog.unknownAuthor')
+const { networkName, place, author } = useLinkSourceLabels()
 const latest = computed(() => props.card.sources[0])
 /**
  * The channels behind the newest posts the server returned, newest first, once each. Older posts
