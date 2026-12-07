@@ -48,14 +48,15 @@ function editId(value: string) {
   id.value = value
   idEdited.value = value !== ''
 }
-const nameProblem = computed(() => {
-  const problem = tagNameProblem(name.value, tags.value)
-  return problem === 'nameRequired' ? undefined : problem
-})
-const idProblem = computed(() => {
-  const problem = tagIdProblem(id.value, tags.value)
-  return problem === 'idRequired' ? undefined : problem
-})
+/**
+ * An empty form shows no problems. Once either field has text, every problem that keeps Add tag
+ * disabled is explained, a missing name or ID included: a name in another script suggests no ID.
+ */
+const started = computed(() => name.value !== '' || id.value !== '')
+const nameProblem = computed(() =>
+  started.value ? tagNameProblem(name.value, tags.value) : undefined,
+)
+const idProblem = computed(() => (started.value ? tagIdProblem(id.value, tags.value) : undefined))
 const problemText = (problem?: string) =>
   problem
     ? t(`administration.channelTags.problems.${problem}`, {
@@ -75,6 +76,15 @@ const canAdd = computed(
 const formFeedback = reactive({ notice: '', error: '' })
 /** The answer to an action on a row: an error stays on its row, a notice heads the list. */
 const listFeedback = reactive({ notice: '', error: '', tag: '' })
+/**
+ * An error about a tag that is no longer listed heads the list instead. A removal that failed
+ * partway takes the tag off the list, and the backend then asks the owner to remove it again.
+ */
+const orphanError = computed(() =>
+  listFeedback.error && !tags.value.some((tag) => tag.id === listFeedback.tag)
+    ? listFeedback.error
+    : '',
+)
 
 function clearFeedback() {
   Object.assign(formFeedback, { notice: '', error: '' })
@@ -242,6 +252,14 @@ async function remove(tag: Tag) {
         v-if="listFeedback.notice"
         role="status"
         >{{ listFeedback.notice }}</FieldHint
+      >
+      <UiAlert
+        v-if="orphanError"
+        as="p"
+        variant="destructive"
+        presentation="inline"
+        class="admin-channel-tags-error"
+        >{{ orphanError }}</UiAlert
       >
       <UiAlert
         v-if="list.error.value && !list.data.value"

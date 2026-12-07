@@ -438,7 +438,7 @@
     },
     "channelTagsTitle": "Channel tags",
     "channelTags": {
-      "intro": "Channel operators choose tags for their channels. People filter Links, Gallery, News and search by tag. Add tags for the topics on this server. News and Gallery are built in and can't change.",
+      "intro": "Channel operators choose tags for their channels. People filter Links and search by tag. Add tags for the topics on this server. News and Gallery are built in and can't change.",
       "addTitle": "Add a tag",
       "count": "{count} of {max} tags added",
       "name": "Name",
@@ -471,7 +471,8 @@
         "nameInvisible": "Use at least one visible character.",
         "nameReserved": "This name reads as a built-in tag or filter word. Choose another name.",
         "nameTaken": "Another tag has this name. Choose another name.",
-        "nameRequired": "Enter a name."
+        "nameRequired": "Enter a name.",
+        "idRequired": "Enter an ID, such as games. The ID fills in only from Latin letters and digits in the name."
       }
     },
     "addedChannelTag": "added channel tag",
