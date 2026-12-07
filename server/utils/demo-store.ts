@@ -652,7 +652,7 @@ export function updateChannelSettings(
   )
     throw new ChannelSettingError('Tags must be a list of channel tag IDs.')
   const tags = input.tags as string[] | undefined
-  const tagProblem = tags ? channelTagProblem(tags) : ''
+  const tagProblem = tags ? channelTagProblem(session, tags) : ''
   if (tagProblem) throw new ChannelSettingError(tagProblem)
   const serverViews = input.serverViews ?? current.serverViews ?? 'auto'
   if (!['auto', 'include', 'exclude'].includes(serverViews))
@@ -670,7 +670,7 @@ export function updateChannelSettings(
     notifications: notifications as Shared['notifications'],
     groupMentions: groupMentions as Shared['groupMentions'],
     nsfw: input.nsfw ?? current.nsfw ?? false,
-    tags: tags ? normalTags(tags) : (current.tags ?? []),
+    tags: tags ? normalTags(session, tags) : (current.tags ?? []),
     serverViews: serverViews as Shared['serverViews'],
     updatedBy: session.bootstrap.networks.find((n) => n.id === c.networkId)?.nick,
     updatedAt: new Date().toISOString(),

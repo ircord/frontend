@@ -227,6 +227,19 @@ export function createIRCordClient(apiBase: string, options: ClientOptions = {})
       read(client.PUT('/api/v1/administration/encryption', { body })),
     administrationAudit: (limit = 30) =>
       read(client.GET('/api/v1/administration/audit', { params: { query: { limit } } })),
+    // Channel tags: owners add, rename and remove their own; built-in tags are fixed.
+    administrationChannelTags: () => read(client.GET('/api/v1/administration/channel-tags')),
+    addChannelTag: (body: Schema['AdminChannelTagCreate']) =>
+      read(client.POST('/api/v1/administration/channel-tags', { body })),
+    renameChannelTag: (id: string, name: string) =>
+      read(
+        client.PATCH('/api/v1/administration/channel-tags/{id}', {
+          params: { path: { id } },
+          body: { name },
+        }),
+      ),
+    removeChannelTag: (id: string) =>
+      read(client.DELETE('/api/v1/administration/channel-tags/{id}', { params: { path: { id } } })),
     // Channel guide (#258)
     administrationChannelGuide: () => read(client.GET('/api/v1/administration/channel-guide')),
     saveChannelGuide: (body: Schema['AdminChannelGuideInput']) =>

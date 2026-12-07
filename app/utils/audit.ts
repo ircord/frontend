@@ -24,6 +24,9 @@ const labels: Record<string, string> = {
   'bot-password': 'administration.changedBotPassword',
   'bot-password:pending': 'administration.startedBotPasswordChange',
   'bot-delete': 'administration.deletedBot',
+  'channel-tag-add': 'administration.addedChannelTag',
+  'channel-tag-rename': 'administration.renamedChannelTag',
+  'channel-tag-remove': 'administration.removedChannelTag',
 }
 
 /** The catalog key for an audit entry, or undefined for an action this client does not know. */
@@ -43,6 +46,9 @@ export const verbFirstActions = new Set([
   'bot-profile',
   'bot-password',
   'bot-delete',
+  'channel-tag-add',
+  'channel-tag-rename',
+  'channel-tag-remove',
 ])
 
 /** Bot marks succeed only as “marked” or “unmarked”; refused or unconfirmed ones are attempts. */
@@ -59,7 +65,11 @@ export function auditFailed(event: { action: string; outcome: string }) {
   if (deletions.has(event.action))
     return !event.outcome.startsWith('deleted') && !event.outcome.startsWith('started')
   if (botMarks.has(event.action)) return event.outcome !== 'marked' && event.outcome !== 'unmarked'
-  return event.outcome.startsWith('refused') || event.outcome === 'failed'
+  return (
+    event.outcome.startsWith('refused') ||
+    event.outcome === 'failed' ||
+    event.outcome.startsWith('failed:')
+  )
 }
 
 /** The catalog sentence that frames an entry: who, what, and whether it was an attempt. */
