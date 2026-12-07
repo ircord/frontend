@@ -16,10 +16,11 @@ export default defineEventHandler(async (event) => {
     const until = instant(q.until)
     if (since && until && until <= since)
       throw createError({ statusCode: 422, statusMessage: 'until must be after since' })
-    const selection = readSelection(q)
+    const session = await demoSession(event)
+    const selection = readSelection(session, q)
     if ('error' in selection) throw createError({ statusCode: 422, statusMessage: selection.error })
     return listLinks(
-      await demoSession(event),
+      session,
       {
         conversations: list(q.conversation),
         network: typeof q.network === 'string' ? q.network : '',

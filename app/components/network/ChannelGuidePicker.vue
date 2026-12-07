@@ -21,9 +21,10 @@ const selected = defineModel<string[]>({ default: () => [] })
 const { t, n } = useI18n()
 const $t = t
 const sections = computed(() => guideSections(props.groups, props.channels))
-const tagName = useChannelTagName()
 /** Guides from backends before channel tags list none. */
 const tagsOf = (c: GuideChannel): string[] => c.tags ?? []
+/** The guide lists tag IDs only; names come from the server's tag list when a channel has one. */
+const tagName = useChannelTagName(() => props.channels.some((c) => tagsOf(c).length > 0))
 const heading = (kind: string, name?: string) =>
   kind === 'everyone'
     ? t('channelGuide.forEveryone')

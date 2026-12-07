@@ -25,6 +25,13 @@ export const administrationAuditQuery = defineQueryOptions({
   staleTime: 10_000,
 })
 
+/** Built-in and owner channel tags, with how many channels carry each. */
+export const administrationChannelTagsQuery = defineQueryOptions({
+  key: ['administration', 'channel-tags'],
+  query: () => apiClient().administrationChannelTags(),
+  staleTime: 10_000,
+})
+
 /** Lightweight metadata and pool counters; this never counts messages or runs maintenance. */
 export const administrationDatabaseQuery = defineQueryOptions({
   key: ['administration', 'database'],

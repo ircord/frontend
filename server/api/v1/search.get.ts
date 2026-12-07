@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
     has: list('has') as SearchHas[],
     author: (single('author') as SearchFilters['author']) || undefined,
   }
-  const selection = readSelection(query)
+  const selection = readSelection(session, query)
   if ('error' in selection) invalid(selection.error)
   if (filters.has.some((kind) => !['link', 'image', 'gif', 'video', 'file'].includes(kind)))
     invalid('has must be link, image, gif, video, or file.')

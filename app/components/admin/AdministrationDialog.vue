@@ -15,6 +15,7 @@ const sections = [
   { id: 'bots', name: 'administration.bots', icon: 'bot', tone: 'pink' },
   { id: 'welcome', name: 'administration.welcome', icon: 'compass', tone: 'purple' },
   { id: 'emoji', name: 'administration.emoji', icon: 'smile', tone: 'yellow' },
+  { id: 'channel-tags', name: 'administration.channelTagsTitle', icon: 'tag', tone: 'red' },
   { id: 'encryption', name: 'administration.encryptionTitle', icon: 'lock', tone: 'cyan' },
 ] as const
 type Section = (typeof sections)[number]['id']
@@ -80,6 +81,7 @@ const { t: $t } = useI18n()
         <AdminBots v-else-if="tab === 'bots'" />
         <AdminWelcome v-else-if="tab === 'welcome'" />
         <AdminEmoji v-else-if="tab === 'emoji'" />
+        <AdminChannelTags v-else-if="tab === 'channel-tags'" />
         <AdminEncryption v-else-if="tab === 'encryption'" />
         <AdminUsers v-else /></div></SettingsLayout
   ></AppDialog>
