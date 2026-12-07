@@ -1,64 +1,12 @@
 <script setup vapor lang="ts">
 import type { LinkCard, LinkSource } from '../../../shared/types/chat'
-import { linksClassificationOverrides, linkSourceKey } from '../../queries/links'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ card: LinkCard }>()
 const emit = defineEmits<{ jump: [source: LinkSource] }>()
-const chat = useChatStore()
-const preferences = usePreferencesStore()
 const { t } = useI18n()
 const attrs = useAttrs()
-const { revealed, reveal } = useSensitiveReveal(
-  () =>
-    JSON.stringify([
-      props.card.identity,
-      props.card.url,
-      props.card.sources.map((source) => [
-        source.networkId,
-        source.conversationId,
-        source.messageId,
-      ]),
-    ]),
-  () => props.card.sources.map((source) => source.networkId),
-)
-
-// A current conversation is authoritative only when it belongs to this source's server.
-// Missing classifications are treated as sensitive until the server supplies one.
-const blocked = computed(() => {
-  if (!props.card.sources.length) return 'unknown'
-  let unknown = false
-  for (const source of props.card.sources) {
-    const conversation = chat.data?.conversations.find(
-      (item) => item.id === source.conversationId && item.networkId === source.networkId,
-    )
-    const current = conversation?.channelSettings?.nsfw
-    const key = linkSourceKey(source.networkId, source.conversationId)
-    const classification =
-      typeof current === 'boolean'
-        ? current
-        : linksClassificationOverrides.has(key)
-          ? linksClassificationOverrides.get(key)
-          : source.nsfwKnown === true
-            ? source.nsfw
-            : undefined
-    const optedIn =
-      !!source.networkId &&
-      !!chat.data?.networks.some((network) => network.id === source.networkId) &&
-      preferences.allowsNsfw(source.networkId)
-    if (optedIn || classification === false) continue
-    if (classification === true) return 'nsfw'
-    unknown = true
-  }
-  return unknown ? 'unknown' : null
-})
-watch(
-  blocked,
-  (current, previous) => {
-    if (current && current !== previous) revealed.value = false
-  },
-  { flush: 'sync' },
-)
+const { blocked, revealed, reveal } = useLinkCardSensitivity(() => props.card)
 </script>
 
 <template>

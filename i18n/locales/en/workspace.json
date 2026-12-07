@@ -98,6 +98,7 @@
       "draftsCount": "Drafts and outbox, {count} drafts on this device",
       "draftsEmpty": "Drafts and outbox",
       "links": "Links",
+      "news": "News",
       "server": "Server",
       "networkOptions": "Network options",
       "unreadOnlyHelp": "Show only conversations with unread messages",
@@ -149,6 +150,7 @@
       "online": "{count} online",
       "searchChannel": "Search #{channel}",
       "searchConversation": "Search this conversation",
+      "news": "News in #{channel}",
       "members": "Members",
       "conversationOptions": "Conversation options"
     },
@@ -656,6 +658,10 @@
       "links": {
         "title": "Links",
         "description": "Browse links shared in your IRCord conversations."
+      },
+      "news": {
+        "title": "News",
+        "description": "Read stories shared in your IRCord news channels."
       },
       "pageTitle": "{title} · IRCord",
       "logo": "IRCord logo"

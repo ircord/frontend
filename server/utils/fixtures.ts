@@ -501,6 +501,35 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
           'noah',
           'The kernel news roundup is out, worth a read: https://lwn.net/Articles/weekly/',
         ),
+        // News fixtures: known publishers, an unknown blog and a story posted twice.
+        message(
+          conversation.id,
+          'jules',
+          'Big one for anyone shipping AI features in Europe https://www.bbc.com/news/technology-68546450',
+        ),
+        message(
+          conversation.id,
+          'sage',
+          'https://www.dr.dk/nyheder/viden/teknologi/danske-forskere-bygger-ny-kvantecomputer',
+        ),
+        message(
+          conversation.id,
+          'mika',
+          'A calmer explainer from a small blog: https://notes.example.org/2026/12/what-the-ai-act-means',
+        ),
+      ]
+    else if (conversation.id === 'oftc-general')
+      messages[conversation.id] = [
+        message(
+          conversation.id,
+          'ada',
+          'Morning headlines: https://nyheder.tv2.dk/samfund/2026-12-06-togtrafikken-koerer-igen',
+        ),
+        message(
+          conversation.id,
+          'ada',
+          'Saw this in #development too https://www.bbc.com/news/technology-68546450',
+        ),
       ]
     else if (conversation.id === 'off-topic')
       messages[conversation.id] = [

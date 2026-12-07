@@ -2,6 +2,7 @@
 import { useNow } from '@vueuse/core'
 import { stripFormatting } from '../../../shared/utils/irc'
 import { memberStatusLabel } from '../../utils/member-status'
+import { isNewsChannel } from '../../../shared/utils/news'
 defineProps<{ title?: string; membersVisible: boolean; searching: boolean }>()
 const emit = defineEmits<{ openNav: []; toggleMembers: []; toggleSearch: [] }>()
 const { t, n: $n } = useI18n()
@@ -184,6 +185,19 @@ function openDetails() {
           @click="emit('toggleSearch')"
           ><AppIcon
             name="search"
+            :size="17" /></UiButton
+      ></AppTooltip>
+      <AppTooltip
+        v-if="!chat.serverView && chat.active && isNewsChannel(chat.active)"
+        :text="$t('workspaceUi.header.news', { channel: chat.active.name })"
+        ><UiButton
+          variant="ghost"
+          size="icon-sm"
+          class="channel-news rounded-full bg-secondary/45 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] hover:bg-accent"
+          :aria-label="$t('workspaceUi.header.news', { channel: chat.active.name })"
+          @click="chat.active && actions.news(chat.active.id)"
+          ><AppIcon
+            name="newspaper"
             :size="17" /></UiButton
       ></AppTooltip>
       <AppTooltip

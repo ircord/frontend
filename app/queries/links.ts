@@ -7,6 +7,7 @@ import {
   type LinkEvent,
   type LinkFilter,
 } from '../../shared/utils/link-catalog'
+import { ListedPosts } from '../../shared/utils/listed-posts'
 import { searchKeyHasChannelTag } from '../composables/search/search-source'
 
 export {
@@ -62,8 +63,11 @@ export function updateLinkClassifications(page: LinkPage, revision: number) {
         linksClassificationOverrides.set(key, source.nsfwKnown === true ? source.nsfw : undefined)
     }
 }
-/** Messages the open view lists, so a change to one of them refreshes it. */
-export const linksListed = new Set<string>()
+/**
+ * Messages the open catalog views list, by view, so a change to one of them refreshes them.
+ * Each view sets and releases only its own (see ListedPosts).
+ */
+export const linksListed = new ListedPosts()
 
 /** A source post was deleted or a network or channel left: listed excerpts must not linger. */
 export function linksChanged(cache: QueryCache) {

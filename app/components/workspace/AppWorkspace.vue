@@ -243,6 +243,9 @@ actions.saved = () => {
 actions.links = (conversationId = '') => {
   void openPage('/links', conversationId ? { channel: conversationId } : undefined)
 }
+actions.news = (conversationId = '') => {
+  void openPage('/news', conversationId ? { channel: conversationId } : undefined)
+}
 actions.inbox = () => {
   void openPage('/inbox')
 }

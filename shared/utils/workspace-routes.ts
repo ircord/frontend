@@ -6,6 +6,7 @@ export const workspacePages = {
   '/saved': { title: 'Saved', icon: 'bookmark' },
   '/drafts': { title: 'Drafts', icon: 'pencil' },
   '/links': { title: 'Links', icon: 'link' },
+  '/news': { title: 'News', icon: 'newspaper' },
 } as const
 
 export function isConversationPath(path: string) {
