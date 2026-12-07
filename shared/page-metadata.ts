@@ -11,6 +11,7 @@ export const publicPages = {
   '/drafts': { title: 'Drafts', description: 'Continue messages you started in IRCord.' },
   '/links': { title: 'Links', description: 'Browse links shared in your IRCord conversations.' },
   '/news': { title: 'News', description: 'Read stories shared in your IRCord news channels.' },
+  '/gallery': { title: 'Gallery', description: 'Browse images shared in your IRCord channels.' },
 } as const
 
 /** Only fixed, public route labels may enter canonical and Open Graph URLs. */

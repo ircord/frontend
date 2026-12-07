@@ -1,12 +1,13 @@
 import { computed, toValue, watch, type MaybeRefOrGetter } from 'vue'
-import type { LinkCard } from '../../../shared/types/chat'
+import type { LinkCard, LinkSource } from '../../../shared/types/chat'
+import { cardSensitivity } from '../../../shared/utils/link-catalog'
 import { linksClassificationOverrides, linkSourceKey } from '../../queries/links'
 
 /**
- * Whether a catalog card (Links, News) hides behind a notice: 'nsfw' when a source channel is
- * marked NSFW, 'unknown' while one isn't classified yet, null when it shows. Your Show NSFW
- * content setting for the source's network lifts both. `revealed` is the reveal for this card,
- * reset whenever the reason to hide it changes.
+ * Whether a catalog card (Links, News, Gallery) hides behind a notice: 'nsfw' when a source
+ * channel is marked NSFW, 'unknown' while one isn't classified yet, null when it shows (see
+ * cardSensitivity). Your Show NSFW content setting for the source's network lifts both.
+ * `revealed` is the reveal for this card, reset whenever the reason to hide it changes.
  */
 export function useLinkCardSensitivity(card: MaybeRefOrGetter<LinkCard>) {
   const chat = useChatStore()
@@ -25,36 +26,32 @@ export function useLinkCardSensitivity(card: MaybeRefOrGetter<LinkCard>) {
     () => toValue(card).sources.map((source) => source.networkId),
   )
 
-  // A current conversation is authoritative only when it belongs to this source's server.
-  // Missing classifications are treated as sensitive until the server supplies one.
-  const blocked = computed(() => {
-    const sources = toValue(card).sources
-    if (!sources.length) return 'unknown'
-    let unknown = false
-    for (const source of sources) {
-      const conversation = chat.data?.conversations.find(
-        (item) => item.id === source.conversationId && item.networkId === source.networkId,
-      )
-      const current = conversation?.channelSettings?.nsfw
-      const key = linkSourceKey(source.networkId, source.conversationId)
-      const classification =
-        typeof current === 'boolean'
-          ? current
-          : linksClassificationOverrides.has(key)
-            ? linksClassificationOverrides.get(key)
-            : source.nsfwKnown === true
-              ? source.nsfw
-              : undefined
-      const optedIn =
-        !!source.networkId &&
-        !!chat.data?.networks.some((network) => network.id === source.networkId) &&
-        preferences.allowsNsfw(source.networkId)
-      if (optedIn || classification === false) continue
-      if (classification === true) return 'nsfw'
-      unknown = true
-    }
-    return unknown ? 'unknown' : null
-  })
+  /**
+   * Whether a source's channel is NSFW. A current conversation is authoritative only when it
+   * belongs to this source's server. Missing classifications stay unknown until the server
+   * supplies one.
+   */
+  function sourceNsfw(source: LinkSource): boolean | undefined {
+    const conversation = chat.data?.conversations.find(
+      (item) => item.id === source.conversationId && item.networkId === source.networkId,
+    )
+    const current = conversation?.channelSettings?.nsfw
+    if (typeof current === 'boolean') return current
+    const key = linkSourceKey(source.networkId, source.conversationId)
+    if (linksClassificationOverrides.has(key)) return linksClassificationOverrides.get(key)
+    return source.nsfwKnown === true ? source.nsfw : undefined
+  }
+  const blocked = computed(() =>
+    cardSensitivity(
+      toValue(card).sources.map((source) => ({
+        nsfw: sourceNsfw(source),
+        optedIn:
+          !!source.networkId &&
+          !!chat.data?.networks.some((network) => network.id === source.networkId) &&
+          preferences.allowsNsfw(source.networkId),
+      })),
+    ),
+  )
   watch(
     blocked,
     (current, previous) => {

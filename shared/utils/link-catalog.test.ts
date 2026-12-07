@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { countPosted, linkQueryParams, viewsAffected, type LinkFilter } from './link-catalog'
+import {
+  cardSensitivity,
+  countPosted,
+  linkQueryParams,
+  viewsAffected,
+  type LinkFilter,
+} from './link-catalog'
 
 const all: LinkFilter = { conversations: [], network: '', kinds: [], q: '' }
 
@@ -89,4 +95,37 @@ test('the new-links offer counts only channels the view lists', () => {
     countPosted(posted, [], '', network, (id) => id === 'public'),
     2,
   )
+})
+
+test('a card shows when every source is safe or on a server whose NSFW content you show', () => {
+  assert.equal(cardSensitivity([{ optedIn: false, nsfw: false }]), null)
+  assert.equal(
+    cardSensitivity([
+      { optedIn: true, nsfw: true },
+      { optedIn: true, nsfw: undefined },
+      { optedIn: false, nsfw: false },
+    ]),
+    null,
+  )
+})
+
+test('one NSFW source covers the card, before an unknown one', () => {
+  assert.equal(
+    cardSensitivity([
+      { optedIn: false, nsfw: undefined },
+      { optedIn: false, nsfw: true },
+    ]),
+    'nsfw',
+  )
+})
+
+test('an unclassified source, or no source at all, covers the card as unknown', () => {
+  assert.equal(
+    cardSensitivity([
+      { optedIn: false, nsfw: false },
+      { optedIn: false, nsfw: undefined },
+    ]),
+    'unknown',
+  )
+  assert.equal(cardSensitivity([]), 'unknown')
 })

@@ -246,6 +246,9 @@ actions.links = (conversationId = '') => {
 actions.news = (conversationId = '') => {
   void openPage('/news', conversationId ? { channel: conversationId } : undefined)
 }
+actions.gallery = (conversationId = '') => {
+  void openPage('/gallery', conversationId ? { channel: conversationId } : undefined)
+}
 actions.inbox = () => {
   void openPage('/inbox')
 }

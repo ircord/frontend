@@ -202,6 +202,19 @@ function openDetails() {
       ></AppTooltip>
       <AppTooltip
         v-if="!chat.serverView && chat.active?.kind === 'channel' && !chat.active.party"
+        :text="$t('workspaceUi.header.gallery', { channel: chat.active.name })"
+        ><UiButton
+          variant="ghost"
+          size="icon-sm"
+          class="channel-gallery rounded-full bg-secondary/45 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] hover:bg-accent"
+          :aria-label="$t('workspaceUi.header.gallery', { channel: chat.active.name })"
+          @click="chat.active && actions.gallery(chat.active.id)"
+          ><AppIcon
+            name="image"
+            :size="17" /></UiButton
+      ></AppTooltip>
+      <AppTooltip
+        v-if="!chat.serverView && chat.active?.kind === 'channel' && !chat.active.party"
         :text="$t('workspaceUi.header.members')"
         ><UiButton
           variant="ghost"

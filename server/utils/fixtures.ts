@@ -538,6 +538,11 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
           'ellis',
           'Not for the office, you’ve been warned: https://after-hours.example/friday',
         ),
+        message(
+          conversation.id,
+          'ellis',
+          'Friday mood: https://images.ircord.example/off-topic/after-hours.jpg',
+        ),
       ]
     else if (conversation.id === 'ergo-lounge')
       messages[conversation.id] = [
@@ -576,6 +581,31 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
           conversation.id,
           'jules',
           'Type specimen I keep coming back to: https://fonts.google.com/specimen/Inter',
+        ),
+        message(
+          conversation.id,
+          'mika',
+          'Color study for the meetup poster: https://images.ircord.example/design/dunes.jpg',
+        ),
+        message(
+          conversation.id,
+          'noah',
+          'Same palette at night: https://images.ircord.example/design/harbor.jpg',
+        ),
+        message(
+          conversation.id,
+          'jules',
+          'Swatches, final round https://images.ircord.example/design/palette.png',
+        ),
+        message(
+          conversation.id,
+          'sage',
+          'Found this floor at the station, had to share https://images.ircord.example/design/terrazzo.webp',
+        ),
+        message(
+          conversation.id,
+          'mika',
+          'And a loading state, because why not https://images.ircord.example/design/loading.gif',
         ),
       ]
     else messages[conversation.id] = []

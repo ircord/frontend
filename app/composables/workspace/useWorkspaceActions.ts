@@ -26,6 +26,8 @@ const actions = {
   links: (_conversationId?: string) => {},
   /** Stories from news-tagged channels: one channel (by id) or, without one, server-wide. */
   news: (_conversationId?: string) => {},
+  /** Images posted in a channel (by id) or, without one, in your Gallery channels. */
+  gallery: (_conversationId?: string) => {},
   /** Your private inbox of mentions, replies and direct messages. */
   inbox: () => {},
   /** Reveal a message from a workspace page in its conversation. */

@@ -1,14 +1,7 @@
 <script setup lang="ts">
-import { useQueryCache } from '@pinia/colada'
-import type { Attachment, LinkCard, LinkSource, MessagePage } from '../../../shared/types/chat'
-import { messagesQuery } from '../../queries/chat'
+import type { LinkCard, LinkSource } from '../../../shared/types/chat'
 import { linkTitle, openableLink } from '../../../shared/utils/link-catalog'
-import {
-  attachmentMediaAsset,
-  linkMediaReasonKey,
-  messageAttachments,
-  publicMediaURL,
-} from '../../../shared/utils/link-media'
+import { linkMediaReasonKey, publicMediaURL } from '../../../shared/utils/link-media'
 import { maskedLinkLabels } from '../../../shared/utils/masked-links'
 import { parseMessageLink } from '../../../shared/utils/message-links'
 import { offlineStatus } from '../../utils/offline-archive'
@@ -60,45 +53,7 @@ const remark = computed(() => {
     .trim()
 })
 
-const queryCache = useQueryCache()
-const catalogAttachment = computed<Attachment | undefined>(() => {
-  const src = latest.value
-  if (src) {
-    const page = queryCache.getQueryData<MessagePage>(messagesQuery(src.conversationId).key)
-    const msg = page?.items.find((item) => item.id === src.messageId)
-    if (msg) {
-      const target = publicMediaURL(props.card.url)
-      const found = messageAttachments(msg).find(
-        (item) => publicMediaURL(item.url) === target || item.url === props.card.url,
-      )
-      if (found) return found
-    }
-  }
-  try {
-    const parsed = new URL(props.card.url)
-    const match = parsed.pathname.match(/\/files\/[0-9a-f]{32}\/[0-9a-f]{48}\/([^/?#]+)$/i)
-    if (match?.[1]) {
-      const name = decodeURIComponent(match[1])
-      const asset = attachmentMediaAsset(
-        { alt: '', name, url: props.card.url, width: 0, height: 0 },
-        window.location.href,
-      )
-      if (asset) {
-        return {
-          alt: '',
-          name,
-          url: asset.url,
-          contentType: asset.contentType,
-          width: 0,
-          height: 0,
-        }
-      }
-    }
-  } catch {
-    // Ignore malformed URLs.
-  }
-  return undefined
-})
+const catalogAttachment = useCatalogAttachment(() => props.card)
 
 // Metadata can arrive ahead of scrolling; actual players use the smaller render zone.
 const root = ref<HTMLElement | null>(null)
