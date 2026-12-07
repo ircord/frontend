@@ -1,15 +1,7 @@
 <script setup lang="ts" vapor>
-import { useQuery } from '@pinia/colada'
-import type { LinkCard, LinkSource } from '../../../shared/types/chat'
-import { GALLERY_TAG, galleryFilter } from '../../../shared/utils/gallery'
-import {
-  linkQueryParams,
-  linksQuery,
-  linksRevision,
-  linksClassificationOverrides,
-  updateLinkClassifications,
-} from '../../queries/links'
-import { useCursorPages } from '../../composables/shared/useCursorPages'
+import type { LinkSource } from '../../../shared/types/chat'
+import { GALLERY_TAG, galleryFilter, galleryListed } from '../../../shared/utils/gallery'
+import { picturesPosted } from '../../queries/links'
 import { defaultContentView, type ContentView } from '../../../shared/preferences'
 
 /**
@@ -51,39 +43,22 @@ const noGalleryChannel = computed(
   () => serverWide.value && !!tagList.data.value && !channelsWith([GALLERY_TAG]).size,
 )
 
-const filter = computed(() =>
-  galleryFilter({ conversationId: channel.value?.id, includeNsfw: includeNsfw.value }),
-)
-const first = useQuery(() => linksQuery(filter.value))
-
-// Retained sources stay gated until a request started after their update succeeds.
-watch(
-  [linksRevision, filter],
-  async ([revision]) => {
-    if (!linksClassificationOverrides.size) return
-    try {
-      await first.refetch()
-      if (!first.error.value && first.data.value)
-        updateLinkClassifications(first.data.value, revision)
-    } catch {
-      // Keep unknown sources gated until a later successful refresh.
-    }
-  },
-  { immediate: true },
-)
-
-/** Pages after the first, loaded on demand; dropped whenever the listing may have changed. */
-const { items, cursor, loadMore, loadingMore, moreError } = useCursorPages<LinkCard>({
-  firstPage: first.data,
-  resetOn: [filter, linksRevision],
-  itemKey: (card) => card.identity,
-  load: async (cursor, signal) => {
-    const revision = linksRevision.value
-    const page = await apiClient().links(linkQueryParams(filter.value, cursor), signal)
-    updateLinkClassifications(page, revision)
-    return page
-  },
-})
+const view = computed(() => ({
+  conversationId: channel.value?.id,
+  includeNsfw: includeNsfw.value,
+}))
+// The wall follows its sources: a changed or deleted post rereads it, new pictures are offered.
+const { first, items, cursor, loadMore, loadingMore, moreError, newPosted, showNew } =
+  useCatalogListing({
+    view: 'gallery',
+    filter: () => galleryFilter(view.value),
+    listed: (id) =>
+      galleryListed(
+        chat.data?.conversations.find((c) => c.id === id),
+        view.value,
+      ),
+    posted: picturesPosted,
+  })
 const loading = computed(() => first.isLoading.value && !first.data.value)
 const failed = computed(() => !!first.error.value && !first.data.value)
 const offline = computed(() => chat.status === 'offline')
@@ -161,7 +136,19 @@ function jump(source: LinkSource) {
     >
       {{ indexingText }}
     </p>
-    <div class="gallery-results min-h-0 flex-1 overflow-y-auto px-4 pb-4 max-[700px]:px-1.5">
+    <UiButton
+      v-else-if="newPosted && !loading"
+      variant="link"
+      size="text"
+      class="gallery-new mx-4 mt-0 mb-2 self-start"
+      @click="showNew"
+    >
+      {{ t('collectionsUi.gallery.newPosted') }}
+    </UiButton>
+    <!-- saved-results makes this list the scroll root for its embeds (useEmbedVisibility). -->
+    <div
+      class="gallery-results saved-results min-h-0 flex-1 overflow-y-auto px-4 pb-4 max-[700px]:px-1.5"
+    >
       <WorkspaceLoading
         v-if="loading"
         :label="t('collectionsUi.gallery.loading')"

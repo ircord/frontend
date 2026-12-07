@@ -32,17 +32,7 @@ const $t = t
 const { full, day, time } = useTimeFormat()
 const when = (iso: string) => `${day(iso)} ${time(iso)}`
 
-const conversation = (id: string) => chat.data?.conversations.find((c) => c.id === id)
-const networkName = (id: string) =>
-  chat.data?.networks.find((n) => n.id === id)?.name ?? t('mediaUi.linkCatalog.unknownNetwork')
-const place = (s: LinkSource) => {
-  const c = conversation(s.conversationId)
-  return c ? `#${c.name}` : t('mediaUi.linkCatalog.closedChannel')
-}
-const author = (s: LinkSource) =>
-  chat.member(s.senderId, s.networkId)?.displayName ||
-  chat.member(s.senderId, s.networkId)?.nick ||
-  t('mediaUi.linkCatalog.unknownAuthor')
+const { networkName, place, author } = useLinkSourceLabels()
 const latest = computed(() => props.card.sources[0])
 /** What the post said besides the link itself. A masked link reads as its text. */
 const remark = computed(() => {
@@ -53,11 +43,7 @@ const remark = computed(() => {
     .trim()
 })
 
-const catalogAttachment = useCatalogAttachment(() => props.card)
-
-// Metadata can arrive ahead of scrolling; actual players use the smaller render zone.
 const root = ref<HTMLElement | null>(null)
-const { preload, visible } = useEmbedVisibility(root)
 const instanceOrigin = useInstanceOrigin()
 const messageLink = computed(() => parseMessageLink(props.card.url, instanceOrigin()))
 /** The timeline's embed for the newest post, in the catalog's fixed 16:9 box. */
@@ -68,18 +54,14 @@ const {
   content,
   expired,
   pending,
-} = useEmbed({
-  url: () => props.card.url,
-  message: () =>
-    latest.value
-      ? { id: latest.value.messageId, conversationId: latest.value.conversationId }
-      : undefined,
   attachment: catalogAttachment,
+  preload,
+} = useCatalogEmbed(
+  () => props.card,
+  root,
   // A link to a message in this app shows that message, never a preview of the app's page.
-  nearby: () => !messageLink.value && preload.value,
-  visible,
-  surface: 'catalog',
-})
+  () => !messageLink.value,
+)
 /**
  * A still picture carries the site and title on it, Hibiki style. Videos keep their controls
  * clear, and generated cards and players already show their own text.

@@ -20,6 +20,7 @@
     "test:proxy-streaming": "bun scripts/verify-proxy-streaming.mjs",
     "test:embed-actions": "bun scripts/verify-embed-actions-browser.mjs",
     "test:service-worker": "bun scripts/verify-service-worker-routes.mjs",
+    "test:gallery": "bun scripts/verify-gallery-browser.mjs",
     "test:passkeys": "bun scripts/verify-passkeys-browser.mjs",
     "test:passkey-encryption": "bun scripts/verify-passkey-encryption-browser.mjs",
     "test:desktop-turn-on": "bun scripts/verify-desktop-turn-on-browser.mjs",

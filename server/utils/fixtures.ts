@@ -577,6 +577,16 @@ export function createFixtures(): { bootstrap: Bootstrap; messages: Record<strin
           'jules',
           'Small detail of the day: a good empty state should feel like an invitation.',
         ),
+        message(conversation.id, 'noah', 'Reference for the poster’s warm tones.', {
+          attachment: {
+            name: 'valley-of-fire.jpg',
+            url: '/media/weekend.jpg',
+            contentType: 'image/jpeg',
+            width: 960,
+            height: 1440,
+            alt: 'A quiet road winding between red sandstone mountains in Nevada',
+          },
+        }),
         message(
           conversation.id,
           'jules',

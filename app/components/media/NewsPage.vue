@@ -1,22 +1,11 @@
 <script setup lang="ts" vapor>
-import { useQuery } from '@pinia/colada'
-import type { LinkCard, LinkSource } from '../../../shared/types/chat'
+import type { LinkSource } from '../../../shared/types/chat'
 import type { TagChip, TagKey, TagSuggestion } from '../shared/TagQueryField.vue'
 import {
   channelChoiceLabel,
   channelSelectable,
   linkHostFilter,
 } from '../../../shared/utils/link-catalog'
-import {
-  linkQueryParams,
-  linksListed,
-  linksQuery,
-  linksRevision,
-  linksClassificationOverrides,
-  updateLinkClassifications,
-  postedIn,
-} from '../../queries/links'
-import { useCursorPages } from '../../composables/shared/useCursorPages'
 import { defaultContentView, type ContentView } from '../../../shared/preferences'
 import {
   isNewsChannel,
@@ -142,63 +131,13 @@ function clearFilters() {
   network.value = ''
 }
 // Nothing to ask while no chosen channel is a news channel.
-const first = useQuery(() => ({
-  ...linksQuery(filter.value),
-  enabled: !(picked.value.length && untagged.value.length === picked.value.length),
-}))
-
-// Retained sources stay gated until a request started after their update succeeds.
-watch(
-  [linksRevision, filter],
-  async ([revision]) => {
-    if (!linksClassificationOverrides.size) return
-    try {
-      await first.refetch()
-      if (!first.error.value && first.data.value)
-        updateLinkClassifications(first.data.value, revision)
-    } catch {
-      // Keep unknown sources gated until a later successful refresh.
-    }
-  },
-  { immediate: true },
-)
-
-const { items, cursor, loadMore, loadingMore, moreError, reset } = useCursorPages<LinkCard>({
-  firstPage: first.data,
-  resetOn: [filter, linksRevision],
-  itemKey: (card) => card.identity,
-  load: async (cursor, signal) => {
-    const revision = linksRevision.value
-    const page = await apiClient().links(linkQueryParams(filter.value, cursor), signal)
-    updateLinkClassifications(page, revision)
-    return page
-  },
-})
-/** Stories posted in the shown channels since the first page loaded (see LinksPage). */
-const networkOf = (id: string) => conversation(id)?.networkId
-const postedAtLoad = ref(postedIn(filter.value, networkOf, listed))
-watch(
-  () => first.data.value,
-  () => (postedAtLoad.value = postedIn(filter.value, networkOf, listed)),
-)
-const newPosted = computed(() => postedIn(filter.value, networkOf, listed) > postedAtLoad.value)
-function showNew() {
-  reset()
-  void first.refetch()
-}
-
-// The posts this feed lists, so the chat store refreshes it when one of them changes. Links
-// often lists the same posts; each view owns its entries (see ListedPosts).
-watch(
-  items,
-  (list) =>
-    linksListed.set(
-      'news',
-      list.flatMap((card) => card.sources.map((source) => source.messageId)),
-    ),
-  { immediate: true },
-)
-onBeforeUnmount(() => linksListed.release('news'))
+const { first, items, cursor, loadMore, loadingMore, moreError, newPosted, showNew } =
+  useCatalogListing({
+    view: 'news',
+    filter: () => filter.value,
+    listed,
+    enabled: () => !(picked.value.length && untagged.value.length === picked.value.length),
+  })
 const loading = computed(
   () =>
     typed.value !== debounced.value ||

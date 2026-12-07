@@ -9,41 +9,13 @@ import type { LinkCard, LinkSource } from '../../../shared/types/chat'
  */
 const props = defineProps<{ card: LinkCard }>()
 const emit = defineEmits<{ jump: [source: LinkSource] }>()
-const chat = useChatStore()
 const { t } = useI18n()
 const { full } = useTimeFormat()
+const { networkName, place, author } = useLinkSourceLabels()
 
 const latest = computed(() => props.card.sources[0])
-const conversation = (id: string) => chat.data?.conversations.find((c) => c.id === id)
-const place = (s: LinkSource) => {
-  const c = conversation(s.conversationId)
-  return c ? `#${c.name}` : t('mediaUi.linkCatalog.closedChannel')
-}
-const networkName = (id: string) =>
-  chat.data?.networks.find((n) => n.id === id)?.name ?? t('mediaUi.linkCatalog.unknownNetwork')
-const author = (s: LinkSource) =>
-  chat.member(s.senderId, s.networkId)?.displayName ||
-  chat.member(s.senderId, s.networkId)?.nick ||
-  t('mediaUi.linkCatalog.unknownAuthor')
-
-const catalogAttachment = useCatalogAttachment(() => props.card)
 const root = ref<HTMLElement | null>(null)
-const { preload, visible } = useEmbedVisibility(root)
-const {
-  context: embed,
-  renderer,
-  style: embedStyle,
-} = useEmbed({
-  url: () => props.card.url,
-  message: () =>
-    latest.value
-      ? { id: latest.value.messageId, conversationId: latest.value.conversationId }
-      : undefined,
-  attachment: catalogAttachment,
-  nearby: preload,
-  visible,
-  surface: 'catalog',
-})
+const { context: embed, renderer, style: embedStyle } = useCatalogEmbed(() => props.card, root)
 /** The catalog box, square. */
 const boxStyle = computed(() => ({ ...embedStyle.value, aspectRatio: '1 / 1' }))
 </script>

@@ -98,6 +98,24 @@ export function catalogLinks(text: string): Found[] {
 const linkable = (m: Message) =>
   !m.deleted && (m.kind === 'message' || m.kind === 'action' || m.kind === 'notice')
 
+/**
+ * A post's uploads, as absolute addresses on the demo. In Go an upload's message text is its
+ * address, so the catalog lists uploads like any posted link; demo uploads keep a caption as
+ * text instead, so their addresses are added here.
+ */
+export function uploadAddresses(message: Message, origin: string) {
+  if (!origin) return []
+  return (message.attachments ?? (message.attachment ? [message.attachment] : [])).flatMap(
+    (attachment) => {
+      try {
+        return [new URL(attachment.url, origin).href]
+      } catch {
+        return []
+      }
+    },
+  )
+}
+
 function postedWithin(createdAt: string, since: number, until: number) {
   const at = Date.parse(createdAt)
   return (!since || at >= since) && (!until || at < until)
@@ -119,6 +137,8 @@ export function listLinks(
   },
   cursor: string,
   limit: number,
+  /** The demo's own address, which its uploads are served from. */
+  origin = '',
 ): LinkPage {
   const groups = new Map<string, { card: LinkCard; posts: Set<string> }>()
   const channels = session.bootstrap.conversations.filter(
@@ -133,7 +153,9 @@ export function listLinks(
   for (const c of channels)
     for (const message of session.messages[c.id] ?? [])
       if (linkable(message) && postedWithin(message.createdAt, filter.since, filter.until))
-        for (const link of catalogLinks(message.text))
+        for (const link of catalogLinks(
+          [message.text, ...uploadAddresses(message, origin)].join(' '),
+        ))
           if (
             (!filter.kinds.length || filter.kinds.includes(link.kind)) &&
             (!filter.host || link.host === filter.host || link.host.endsWith(`.${filter.host}`)) &&
