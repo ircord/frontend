@@ -6,6 +6,7 @@ import { maskedLinkLabels } from '../../../shared/utils/masked-links'
 import { parseMessageLink } from '../../../shared/utils/message-links'
 import { offlineStatus } from '../../utils/offline-archive'
 import { relativeTime } from '../../../shared/utils/devices'
+import { sourcePlaces } from '../../../shared/utils/news'
 
 /**
  * One story in News: headline, site, summary and picture from the newest post's preview (the
@@ -39,8 +40,24 @@ const author = (s: LinkSource) =>
   chat.member(s.senderId, s.networkId)?.nick ||
   t('mediaUi.linkCatalog.unknownAuthor')
 const latest = computed(() => props.card.sources[0])
-/** Every channel that shared the story, newest first, once each. */
-const places = computed(() => [...new Set(props.card.sources.map(place))])
+/**
+ * The channels behind the newest posts the server returned, newest first, once each. Older posts
+ * aren't returned, so with more posts than sources the line says "most recently".
+ */
+const places = computed(() =>
+  sourcePlaces(props.card.sources, place, (s, label) =>
+    t('collectionsUi.news.placeOnNetwork', { place: label, network: networkName(s.networkId) }),
+  ),
+)
+const shared = computed(() => {
+  const count = props.card.count
+  const channels = places.value.join(', ')
+  if (count > props.card.sources.length)
+    return t('collectionsUi.news.sharedRecently', { count: n(count), channels }, count)
+  if (places.value.length > 1)
+    return t('collectionsUi.news.sharedIn', { count: n(count), channels }, count)
+  return t('mediaUi.linkCatalog.postedTimes', { count: n(count) }, count)
+})
 /** What the newest post said besides the link. A masked link reads as its text. */
 const remark = computed(() =>
   maskedLinkLabels(latest.value?.excerpt ?? '')
@@ -202,7 +219,8 @@ const href = computed(() => (openableLink(props.card.url) ? props.card.url : und
         >
           {{ remark }}
         </p>
-        <div class="mt-auto flex min-w-0 items-center gap-2 pt-1">
+        <!-- On phones the repost line takes its own row, so the channel name stays readable. -->
+        <div class="mt-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 pt-1">
           <button
             v-if="latest"
             type="button"
@@ -231,17 +249,9 @@ const href = computed(() => (openableLink(props.card.url) ? props.card.url : und
           </button>
           <span
             v-if="card.count > 1"
-            class="news-item-shared min-w-0 shrink truncate text-[length:var(--ui-caption)] text-faint"
+            class="news-item-shared min-w-0 shrink truncate text-[length:var(--ui-caption)] text-faint max-[700px]:basis-full"
             :title="places.join(', ')"
-            >{{
-              places.length > 1
-                ? t(
-                    'collectionsUi.news.sharedIn',
-                    { count: n(card.count), channels: places.join(', ') },
-                    card.count,
-                  )
-                : t('mediaUi.linkCatalog.postedTimes', { count: n(card.count) }, card.count)
-            }}</span
+            >{{ shared }}</span
           >
         </div>
       </div>

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { linkQueryParams } from './link-catalog'
-import { isNewsChannel, newsChannels, newsFilter, newsKinds, newsListed, NEWS_TAG } from './news'
+import {
+  isNewsChannel,
+  newsChannels,
+  newsFilter,
+  newsKinds,
+  newsListed,
+  NEWS_TAG,
+  sourcePlaces,
+} from './news'
 
 const channel = (
   tags: string[],
@@ -56,6 +64,27 @@ test("a channel's own feed lists its news posts without server scope", () => {
   // A chosen channel already names its network.
   assert.equal(params.network, undefined)
   assert.equal(params.q, 'kernel')
+})
+
+test("a channel's own feed ignores the server-wide Include NSFW switch", () => {
+  // The switch belongs to the server-wide feed: it must not split a channel feed's cache.
+  const filter = newsFilter({ conversations: ['news'], network: '', q: '', includeNsfw: true })
+  assert.equal(filter.includeNsfw, false)
+})
+
+test('a story names each channel once, and same-named channels by network', () => {
+  const names: Record<string, string> = { a: '#news', b: '#news', c: '#world' }
+  const places = sourcePlaces(
+    [
+      { networkId: 'libera', conversationId: 'a' },
+      { networkId: 'oftc', conversationId: 'b' },
+      { networkId: 'libera', conversationId: 'a' },
+      { networkId: 'libera', conversationId: 'c' },
+    ],
+    (s) => names[s.conversationId]!,
+    (s, label) => `${label} (${s.networkId})`,
+  )
+  assert.deepEqual(places, ['#news (libera)', '#news (oftc)', '#world'])
 })
 
 test('only joined news channels feed News', () => {

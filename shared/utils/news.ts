@@ -53,6 +53,30 @@ export function newsFilter(view: NewsView): LinkFilter {
 }
 
 /**
+ * The channels a story's posts came from, newest first, once each. A channel is its network and
+ * conversation, so same-named channels on two networks stay apart; their labels then carry the
+ * network (`onNetwork`).
+ */
+export function sourcePlaces<S extends { networkId: string; conversationId: string }>(
+  sources: readonly S[],
+  label: (source: S) => string,
+  onNetwork: (source: S, label: string) => string,
+) {
+  const channels = new Map<string, S>()
+  for (const source of sources) {
+    const key = JSON.stringify([source.networkId, source.conversationId])
+    if (!channels.has(key)) channels.set(key, source)
+  }
+  const unique = [...channels.values()]
+  const labels = unique.map(label)
+  return unique.map((source, i) =>
+    labels.indexOf(labels[i]!) !== labels.lastIndexOf(labels[i]!)
+      ? onNetwork(source, labels[i]!)
+      : labels[i]!,
+  )
+}
+
+/**
  * Whether the feed lists a conversation's new posts, as the server selects them: a news
  * channel, and in the server-wide feed one that takes part in server-wide views and is not
  * NSFW unless Include NSFW is on.

@@ -18,7 +18,13 @@ import {
 } from '../../queries/links'
 import { useCursorPages } from '../../composables/shared/useCursorPages'
 import { defaultContentView, type ContentView } from '../../../shared/preferences'
-import { isNewsChannel, newsChannels, newsFilter, newsListed } from '../../../shared/utils/news'
+import {
+  isNewsChannel,
+  newsChannels,
+  newsFilter,
+  newsListed,
+  NEWS_TAG,
+} from '../../../shared/utils/news'
 
 /**
  * News: links posted in channels whose operators tagged them News, read as a feed, newest
@@ -62,6 +68,19 @@ const picked = computed(() => chosen.value.filter((id) => !!conversation(id)))
 const serverWide = computed(() => !picked.value.length)
 /** Chosen channels that aren't tagged News: the server lists nothing from them. */
 const untagged = computed(() => picked.value.filter((id) => !isNewsChannel(conversation(id))))
+/**
+ * The one chosen channel is tagged News but you left it or were kicked: News lists only
+ * channels you're in, so its feed is empty for that reason, not for a missing tag.
+ */
+const left = computed(() => {
+  const c = picked.value.length === 1 ? conversation(picked.value[0]!) : undefined
+  return (
+    !!c &&
+    !isNewsChannel(c) &&
+    (c.joined === false || !!c.kicked) &&
+    !!c.channelSettings?.tags?.includes(NEWS_TAG)
+  )
+})
 
 const preferences = usePreferencesStore()
 const stored = computed<ContentView>(
@@ -169,20 +188,17 @@ function showNew() {
 }
 
 // The posts this feed lists, so the chat store refreshes it when one of them changes. Links
-// may list posts too, so the feed adds and removes only its own.
-let own = new Set<string>()
+// often lists the same posts; each view owns its entries (see ListedPosts).
 watch(
   items,
-  (list) => {
-    for (const id of own) linksListed.delete(id)
-    own = new Set(list.flatMap((card) => card.sources.map((source) => source.messageId)))
-    for (const id of own) linksListed.add(id)
-  },
+  (list) =>
+    linksListed.set(
+      'news',
+      list.flatMap((card) => card.sources.map((source) => source.messageId)),
+    ),
   { immediate: true },
 )
-onBeforeUnmount(() => {
-  for (const id of own) linksListed.delete(id)
-})
+onBeforeUnmount(() => linksListed.release('news'))
 const loading = computed(
   () =>
     typed.value !== debounced.value ||
@@ -216,7 +232,8 @@ function jump(source: LinkSource) {
 const field = ref<{ focus: () => void; start: (key: string) => void } | null>(null)
 const newsKeys = computed<TagKey[]>(() =>
   [
-    { key: 'in', icon: 'hash', show: channels.value.length > 1 },
+    // Offered while a news channel is left to choose, so the empty state's in: hint holds.
+    { key: 'in', icon: 'hash', show: channels.value.some((c) => !picked.value.includes(c.id)) },
     { key: 'network', icon: 'globe', show: networks.value.length > 1 && serverWide.value },
     { key: 'host', icon: 'link', show: true },
   ]
@@ -404,7 +421,10 @@ function keys(event: KeyboardEvent) {
             name="newspaper"
             :size="28"
           />
-          <p>
+          <p v-if="left">
+            {{ t('collectionsUi.news.notInChannel', { channel: pickerLabel }) }}
+          </p>
+          <p v-else>
             {{
               t(
                 'collectionsUi.news.notNewsChannel',
@@ -413,9 +433,11 @@ function keys(event: KeyboardEvent) {
               )
             }}
           </p>
-          <small class="max-w-[46ch] text-muted-foreground">{{
-            t('collectionsUi.news.tagHint')
-          }}</small>
+          <small
+            v-if="!left"
+            class="max-w-[46ch] text-muted-foreground"
+            >{{ t('collectionsUi.news.tagHint') }}</small
+          >
           <UiButton
             v-if="channels.length"
             variant="link"

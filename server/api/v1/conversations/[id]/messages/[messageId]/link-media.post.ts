@@ -1,10 +1,17 @@
 import { demoLinkMedia } from '../../../../../../utils/demo-link-media'
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ url?: unknown }>(event)
+  let messageId: string
+  try {
+    messageId = decodeURIComponent(getRouterParam(event, 'messageId')!)
+  } catch {
+    // Malformed percent-encoding names no message of this session.
+    messageId = ''
+  }
   const preview = demoLinkMedia(
     await demoSession(event),
     getRouterParam(event, 'id')!,
-    decodeURIComponent(getRouterParam(event, 'messageId')!),
+    messageId,
     typeof body?.url === 'string' ? body.url : '',
     getRequestURL(event).origin,
   )

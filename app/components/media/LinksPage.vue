@@ -249,12 +249,14 @@ function showNew() {
 watch(
   items,
   (list) => {
-    linksListed.clear()
-    for (const card of list) for (const source of card.sources) linksListed.add(source.messageId)
+    linksListed.set(
+      'links',
+      list.flatMap((card) => card.sources.map((source) => source.messageId)),
+    )
   },
   { immediate: true },
 )
-onBeforeUnmount(() => linksListed.clear())
+onBeforeUnmount(() => linksListed.release('links'))
 const loading = computed(
   () =>
     typed.value !== debounced.value ||

@@ -720,7 +720,10 @@
       "loadOlder": "Load older stories",
       "countFound": "No stories found | {count} story found | {count} stories found",
       "countFoundMore": "No stories or more found | {count} or more story found | {count} or more stories found",
-      "sharedIn": "Posted {count} times in {channels} | Posted {count} time in {channels} | Posted {count} times in {channels}"
+      "sharedIn": "Posted {count} times in {channels} | Posted {count} time in {channels} | Posted {count} times in {channels}",
+      "sharedRecently": "Posted {count} times, most recently in {channels} | Posted {count} time, most recently in {channels} | Posted {count} times, most recently in {channels}",
+      "placeOnNetwork": "{place} ({network})",
+      "notInChannel": "You’re no longer in {channel}. News lists only channels you’re in."
     },
     "server": {
       "view": "Server view",
