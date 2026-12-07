@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.18.0 — 2026-12-07
+
 ### New
 
 - Channel operators can tag a channel as News or Gallery and choose whether it appears in server-wide views. Links then lists your server-wide channels, with a channel tag filter and an Include NSFW switch that it remembers. Secret, private, invite-only and password-protected channels stay out unless their operators include them or you choose them. NSFW channels stay out until you turn on Include NSFW. Search accepts `channel-tag:`, and the channel guide shows each channel's tags.
