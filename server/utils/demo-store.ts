@@ -44,6 +44,7 @@ import {
 /** Demo channel classification by conversation ID; other channels are untagged and public. */
 const demoClassification: Record<string, { tags?: string[]; nsfw?: boolean; modes?: string }> = {
   development: { tags: ['news'] },
+  'oftc-general': { tags: ['news'] },
   design: { tags: ['gallery'] },
   'off-topic': { tags: ['gallery'], nsfw: true },
   'ergo-lounge': { modes: 'nst' },

@@ -306,6 +306,7 @@ try {
     ['Saved', '/saved'],
     ['Drafts', '/drafts'],
     ['Links', '/links'],
+    ['News', '/news'],
   ]) {
     await tool(label, path)
     assert.equal(await page.locator('.composer').count(), 0, `${label} replaces the conversation`)

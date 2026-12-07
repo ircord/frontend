@@ -7,6 +7,7 @@ import { collapsedItems, conversationSection } from '../../../shared/utils/sideb
 import { isSortableSection } from '../../../shared/utils/sidebar-order'
 import { channelShortcuts, chordUsers } from '../../../shared/utils/shortcuts'
 import { isConversationPath } from '../../../shared/utils/workspace-routes'
+import { isNewsChannel } from '../../../shared/utils/news'
 import { presenceLabel } from '../../utils/accessible-labels'
 import { memberStatusLabel } from '../../utils/member-status'
 import { badgeRose } from '../../utils/motion-news'
@@ -23,6 +24,10 @@ const menus = useMenus()
 const layout = useLayoutStore()
 const actions = useWorkspaceActions()
 const inbox = useInboxStore()
+/** News appears once one of your channels is tagged News. */
+const hasNews = computed(
+  () => route.path === '/news' || !!chat.data?.conversations.some(isNewsChannel),
+)
 const networkMenu = ref<HTMLButtonElement | null>(null)
 const sidebar = ref<HTMLElement | null>(null)
 const showExpanded = computed(() =>
@@ -260,6 +265,19 @@ const drafts = computed(() => draftCount(chat.drafts))
             :size="15"
           /><span class="flex-1 truncate">{{
             $t('workspaceUi.sidebar.links')
+          }}</span></ConversationLink
+        >
+        <ConversationLink
+          v-if="hasNews"
+          class="news-link"
+          :active="route.path === '/news'"
+          :aria-label="$t('workspaceUi.sidebar.news')"
+          @click="actions.news()"
+          ><AppIcon
+            name="newspaper"
+            :size="15"
+          /><span class="flex-1 truncate">{{
+            $t('workspaceUi.sidebar.news')
           }}</span></ConversationLink
         >
         <ChannelGuideNotice @open="emit('join')" />

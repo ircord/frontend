@@ -24,6 +24,8 @@ const actions = {
   saved: () => {},
   /** Links posted in a channel (by id) or, without one, in all your channels. */
   links: (_conversationId?: string) => {},
+  /** Stories from news-tagged channels: one channel (by id) or, without one, server-wide. */
+  news: (_conversationId?: string) => {},
   /** Your private inbox of mentions, replies and direct messages. */
   inbox: () => {},
   /** Reveal a message from a workspace page in its conversation. */

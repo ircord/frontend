@@ -3,6 +3,7 @@ import type { Conversation } from '../../../shared/types/chat'
 import { channelShortcuts, chordLabel, chordUsers, isMac } from '../../../shared/utils/shortcuts'
 import { conversationSection, isChannelRow } from '../../../shared/utils/sidebar'
 import { isConversationPath } from '../../../shared/utils/workspace-routes'
+import { isNewsChannel } from '../../../shared/utils/news'
 const emit = defineEmits<{ expand: [] }>()
 const { t, n } = useI18n()
 const $t = t
@@ -49,6 +50,17 @@ const tools = computed(() => [
     icon: 'link',
     action: () => actions.links(),
   },
+  // News appears once one of your channels is tagged News.
+  ...(route.path === '/news' || chat.data?.conversations.some(isNewsChannel)
+    ? [
+        {
+          label: t('workspaceUi.sidebar.news'),
+          path: '/news',
+          icon: 'newspaper',
+          action: () => actions.news(),
+        },
+      ]
+    : []),
   {
     label: t('workspaceUi.sidebar.server'),
     path: '/server',
