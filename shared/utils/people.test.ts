@@ -4,6 +4,7 @@ import {
   createNickIndex,
   directPartnerOf,
   foldPersonIdentity,
+  matchingPeople,
   networkPeople,
   peopleOutside,
 } from './people'
@@ -83,5 +84,26 @@ test('invite candidates are people on the network who are not in the channel yet
   assert.deepEqual(
     peopleOutside(people).map((p) => p.nick),
     ['jules', 'ellis', 'noah'],
+  )
+})
+
+test('a nick typed in full ranks first, ahead of longer nicks and names', () => {
+  const members = [
+    { id: '1', nick: 'adam', displayName: 'Adam', status: 'online' },
+    { id: '2', nick: 'ada', displayName: 'Ada', status: 'away' },
+    { id: '3', nick: 'PeterPowers', displayName: 'Pete', status: 'online' },
+    { id: '4', nick: 'pete', displayName: 'Peter', status: 'away' },
+  ]
+  assert.deepEqual(
+    matchingPeople(members, 'ada').map((p) => p.nick),
+    ['ada', 'adam'],
+  )
+  assert.deepEqual(
+    matchingPeople(members, 'PETE').map((p) => p.nick),
+    ['pete', 'PeterPowers'],
+  )
+  assert.deepEqual(
+    matchingPeople([{ id: '5', nick: '[ada]' }, ...members], '{ADA}', 'rfc1459').map((p) => p.nick),
+    ['[ada]'],
   )
 })

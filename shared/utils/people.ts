@@ -68,13 +68,17 @@ export function matchingPeople<T extends NamedPerson>(
     .map((person) => {
       const nick = foldPersonIdentity(person.nick, mapping)
       const name = (person.displayName || person.nick).toLowerCase()
-      const rank = name.startsWith(text)
-        ? 0
-        : nick.startsWith(q)
-          ? 1
-          : nick.includes(q) || name.includes(text)
-            ? 2
-            : Infinity
+      // The nick typed in full comes first, ahead of longer nicks and names that start with it.
+      const rank =
+        nick === q
+          ? -1
+          : name.startsWith(text)
+            ? 0
+            : nick.startsWith(q)
+              ? 1
+              : nick.includes(q) || name.includes(text)
+                ? 2
+                : Infinity
       return { person, rank }
     })
     .filter((item) => item.rank < Infinity)

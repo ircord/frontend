@@ -37,13 +37,13 @@ export function useComposerAutocomplete({ draft, input, rawMode, setDraft }: Opt
   const library = useLibraryStore()
   const media = useMediaStore()
 
-  const isMemberNick = (nick: string) =>
-    !!nick &&
-    (chat.active?.memberIds ?? []).some(
-      (id) =>
-        foldPersonIdentity(chat.member(id)?.nick ?? '', chat.network?.isupport?.CASEMAPPING) ===
-        foldPersonIdentity(nick, chat.network?.isupport?.CASEMAPPING),
+  const isMemberNick = (nick: string) => {
+    const fold = (value: string) => foldPersonIdentity(value, chat.network?.isupport?.CASEMAPPING)
+    return (
+      !!nick &&
+      [chat.self, ...candidates()].some((person) => !!person && fold(person.nick) === fold(nick))
     )
+  }
   const caret = ref(0)
   const index = ref(0)
   const dismissedAt = ref(-1)
@@ -102,6 +102,8 @@ export function useComposerAutocomplete({ draft, input, rawMode, setDraft }: Opt
       .filter((c) => c.name.toLowerCase().includes(q))
       .sort(
         (a, b) =>
+          // A channel typed in full comes first, so Enter completes that one.
+          Number(b.name.toLowerCase() === q) - Number(a.name.toLowerCase() === q) ||
           Number(!b.name.toLowerCase().startsWith(q)) -
             Number(!a.name.toLowerCase().startsWith(q)) ||
           Number(!!b.mentionCount) - Number(!!a.mentionCount) ||
@@ -158,14 +160,37 @@ export function useComposerAutocomplete({ draft, input, rawMode, setDraft }: Opt
         ).slice(0, 20)
       : [],
   )
+  /**
+   * The people you can mention here. A direct conversation opened by nick may not list its other
+   * person, so they are added unless someone with their nick is listed: otherwise “@jules” in the
+   * conversation with Jules has nothing to complete, and Enter sends it.
+   */
+  function candidates(): Member[] {
+    const c = chat.active
+    const people = (c?.memberIds ?? [])
+      .map((id) => chat.member(id))
+      .filter((m): m is NonNullable<typeof m> => !!m && m.id !== 'you')
+    if (c?.kind !== 'direct' || c.party) return people
+    const mapping = chat.network?.isupport?.CASEMAPPING
+    const partner = foldPersonIdentity(c.name, mapping)
+    if (people.some((person) => foldPersonIdentity(person.nick, mapping) === partner)) return people
+    return [
+      ...people,
+      chat.memberByNick(c.name, c.networkId) ?? {
+        id: `direct:${c.name}`,
+        nick: c.name,
+        displayName: c.name,
+        nameSource: 'nick',
+        account: '',
+        bio: '',
+        color: '',
+        role: 'member',
+        status: 'offline',
+      },
+    ]
+  }
   function matchingMembers(query: string) {
-    return matchingPeople(
-      (chat.active?.memberIds ?? [])
-        .map((id) => chat.member(id))
-        .filter((m): m is NonNullable<typeof m> => !!m && m.id !== 'you'),
-      query,
-      chat.network?.isupport?.CASEMAPPING,
-    )
+    return matchingPeople(candidates(), query, chat.network?.isupport?.CASEMAPPING)
   }
   /** Members of this conversation: display name first, then nickname matches; online before away. */
   const members = computed(() =>

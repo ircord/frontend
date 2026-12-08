@@ -5,6 +5,10 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+### Fixed
+
+- Pressing Enter after typing a full @name now completes that name, even when a longer name or a display name that starts the same way is listed first. In a direct conversation, typing the other person's @name and pressing Enter completes it instead of sending the name alone. The next Enter sends, and holding Enter down no longer sends the completed name at once.
+
 ## v0.18.0 — 2026-12-07
 
 ### New

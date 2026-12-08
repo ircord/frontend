@@ -16,6 +16,20 @@ const snapshot = fixtures.bootstrap
 snapshot.demo = true
 const conversation = snapshot.conversations.find((c) => c.id === 'general')
 const network = snapshot.networks.find((n) => n.id === conversation.networkId)
+// “adam” is online and “ada” away, so “@ada” lists Adam too: Enter must still complete “@ada”.
+snapshot.members.push({
+  id: 'adam',
+  nick: 'adam',
+  displayName: 'Adam',
+  color: 'blue',
+  status: 'online',
+  role: 'member',
+  bio: '',
+  account: 'adam',
+})
+conversation.memberIds.push('adam')
+// A direct conversation opened by nick can list someone else, but not the other person.
+snapshot.conversations.find((c) => c.id === 'dm-jules').memberIds = ['you', 'echo']
 const probe = process.argv.includes('--probe-focus')
 let page
 let socket
@@ -86,6 +100,7 @@ try {
     else if (path.endsWith('/app/library')) body = emptyLibrary()
     else if (path.endsWith('/emotes')) body = { items: [], version: 0 }
     else if (path.endsWith('/emoji/catalog')) body = { items: [] }
+    else if (path.endsWith('/bots')) body = { items: [] }
     await route.fulfill({ json: body })
   })
   page = await context.newPage()
@@ -338,10 +353,11 @@ try {
     await page.locator('.composer-suggestions').waitFor()
     await field.press('ArrowDown')
     await field.press('Enter')
-    assert.equal(await field.evaluate((el) => el.value), '@ada ')
+    assert.equal(await field.evaluate((el) => el.value), '@adam ')
     assert.equal(sent.length, sentBefore, 'Enter on an arrowed nickname cannot send')
-    await field.fill('@ada')
-    await page.locator('.composer-suggestions').waitFor()
+    // Typed key by key with Enter straight after, the exact nick wins over the online “adam”.
+    await field.fill('')
+    await field.pressSequentially('@ADA')
     await field.press('Enter')
     assert.equal(await field.evaluate((el) => el.value), '@ada ')
     assert.equal(sent.length, sentBefore, 'Enter on a nickname typed in full cannot send')
@@ -404,6 +420,29 @@ try {
     await page.waitForURL(`${base}/channel/general`)
     assert.equal(await field.evaluate((el) => el.value), 'Desktop draft')
     assert.equal(await field.evaluate((el) => el === document.activeElement), false)
+    // In a direct conversation that does not list Jules, “@jules” still completes before it sends.
+    // The sidebar names this conversation after Echo, the person it lists, so open it by route.
+    await page.evaluate(() =>
+      document
+        .querySelector('#__nuxt')
+        .__vue_app__.config.globalProperties.$router.push('/dm/dm-jules'),
+    )
+    await page.waitForURL(`${base}/dm/dm-jules`)
+    const sentBeforeDirect = sent.length
+    await field.click()
+    await field.pressSequentially('@jules')
+    // A held Enter completes once; its repeats do not send the completed mention.
+    await page.keyboard.down('Enter')
+    await page.keyboard.down('Enter')
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    assert.equal(await field.evaluate((el) => el.value), '@jules ')
+    assert.equal(sent.length, sentBeforeDirect, 'Enter on the other person’s nick cannot send')
+    await page.locator('.composer-suggestions').waitFor({ state: 'hidden' })
+    await field.press('Enter')
+    for (let i = 0; i < 50 && sent.length === sentBeforeDirect; i++) await page.waitForTimeout(20)
+    assert.equal(sent.length, sentBeforeDirect + 1, 'Enter sends once the list has closed')
+    assert.equal(sent.at(-1).text.trim(), '@jules')
     assert.deepEqual(errors, [])
     console.log(
       `${engine.name()} mobile emulation: controls, draft, selection, synthetic composition, lazy media, incoming messages, typing, network/socket reconnect, intentional blur, picker taps/Back/Forward, autocomplete, send, dialog return, conversation changes and desktop keyboard checks passed.`,
