@@ -28,8 +28,8 @@ snapshot.members.push({
   account: 'adam',
 })
 conversation.memberIds.push('adam')
-// A direct conversation opened by nick lists only you.
-snapshot.conversations.find((c) => c.id === 'dm-jules').memberIds = ['you']
+// A direct conversation opened by nick can list someone else, but not the other person.
+snapshot.conversations.find((c) => c.id === 'dm-jules').memberIds = ['you', 'echo']
 const probe = process.argv.includes('--probe-focus')
 let page
 let socket
@@ -420,13 +420,22 @@ try {
     await page.waitForURL(`${base}/channel/general`)
     assert.equal(await field.evaluate((el) => el.value), 'Desktop draft')
     assert.equal(await field.evaluate((el) => el === document.activeElement), false)
-    // In a direct conversation that lists only you, “@jules” still completes before it sends.
-    await sidebar.getByText('Jules', { exact: true }).click()
+    // In a direct conversation that does not list Jules, “@jules” still completes before it sends.
+    // The sidebar names this conversation after Echo, the person it lists, so open it by route.
+    await page.evaluate(() =>
+      document
+        .querySelector('#__nuxt')
+        .__vue_app__.config.globalProperties.$router.push('/dm/dm-jules'),
+    )
     await page.waitForURL(`${base}/dm/dm-jules`)
     const sentBeforeDirect = sent.length
     await field.click()
     await field.pressSequentially('@jules')
-    await field.press('Enter')
+    // A held Enter completes once; its repeats do not send the completed mention.
+    await page.keyboard.down('Enter')
+    await page.keyboard.down('Enter')
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
     assert.equal(await field.evaluate((el) => el.value), '@jules ')
     assert.equal(sent.length, sentBeforeDirect, 'Enter on the other person’s nick cannot send')
     await page.locator('.composer-suggestions').waitFor({ state: 'hidden' })

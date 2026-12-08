@@ -161,18 +161,22 @@ export function useComposerAutocomplete({ draft, input, rawMode, setDraft }: Opt
       : [],
   )
   /**
-   * The people you can mention here. A direct conversation opened by nick lists only you, so its
-   * other person is added: otherwise “@jules” in the conversation with Jules has nothing to
-   * complete, and Enter sends it.
+   * The people you can mention here. A direct conversation opened by nick may not list its other
+   * person, so they are added unless someone with their nick is listed: otherwise “@jules” in the
+   * conversation with Jules has nothing to complete, and Enter sends it.
    */
   function candidates(): Member[] {
     const c = chat.active
     const people = (c?.memberIds ?? [])
       .map((id) => chat.member(id))
       .filter((m): m is NonNullable<typeof m> => !!m && m.id !== 'you')
-    if (c?.kind !== 'direct' || c.party || people.length) return people
+    if (c?.kind !== 'direct' || c.party) return people
+    const mapping = chat.network?.isupport?.CASEMAPPING
+    const partner = foldPersonIdentity(c.name, mapping)
+    if (people.some((person) => foldPersonIdentity(person.nick, mapping) === partner)) return people
     return [
-      chat.directPartner(c) ?? {
+      ...people,
+      chat.memberByNick(c.name, c.networkId) ?? {
         id: `direct:${c.name}`,
         nick: c.name,
         displayName: c.name,

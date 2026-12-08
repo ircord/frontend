@@ -417,6 +417,11 @@ function keydown(event: KeyboardEvent) {
     chooseCommand(commandSuggestions.value[suggestionIndex.value]!)
     return
   }
+  // A held Enter repeats. The first press completed the mention; a repeat must not send it.
+  if (event.key === 'Enter' && !event.shiftKey && event.repeat) {
+    event.preventDefault()
+    return
+  }
   if (!statusNetwork.value && auto.keydown(event)) return
   if (editLatest(event)) return
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
