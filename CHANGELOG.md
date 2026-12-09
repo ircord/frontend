@@ -7,7 +7,7 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ### Improved
 
-- A channel's header has a Links button that lists only the links posted in that channel.
+- You can open the links posted in one channel from that channel's header or its menu. On phones, the menu has this option and the header keeps its room for the channel name.
 
 ## v0.18.1 — 2026-12-08
 

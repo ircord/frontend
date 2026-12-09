@@ -386,6 +386,21 @@ try {
   await page.waitForURL(`${base}/channel/general`)
   await page.locator('.message-row.is-highlighted').waitFor()
   assert.equal(await composer.evaluate((el) => el.value), draft)
+  // Phones keep the header for the channel name and offer Links in the conversation menu.
+  await page.setViewportSize({ width: 360, height: 800 })
+  assert.equal(await page.locator('.chat-header .channel-links').isVisible(), false)
+  const channelName = page.locator('.chat-header .channel-name')
+  assert(
+    await channelName.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    'The channel name fits the phone header',
+  )
+  await page.locator('.chat-header .conversation-options').click()
+  await page.getByRole('dialog').getByText('Links in #general', { exact: true }).click()
+  await page.waitForURL((url) => url.pathname === '/links' && url.searchParams.has('channel'))
+  await page.locator('.catalog-card').first().waitFor()
+  await page.goBack()
+  await page.waitForURL(`${base}/channel/general`)
+  await page.setViewportSize({ width: 1440, height: 900 })
 
   await tool('Drafts', '/drafts')
   await page.getByRole('button', { name: /^Discard draft in #general/ }).click()

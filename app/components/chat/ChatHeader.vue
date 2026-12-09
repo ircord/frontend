@@ -201,12 +201,17 @@ function openDetails() {
             :size="17" /></UiButton
       ></AppTooltip>
       <AppTooltip
-        v-if="!chat.serverView && chat.active?.kind === 'channel' && !chat.active.party"
+        v-if="
+          !chat.serverView &&
+          chat.active?.kind === 'channel' &&
+          !chat.active.party &&
+          !e2ee.isGroupChannel(chat.active)
+        "
         :text="$t('workspaceUi.header.links', { channel: chat.active.name })"
         ><UiButton
           variant="ghost"
           size="icon-sm"
-          class="channel-links rounded-full bg-secondary/45 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] hover:bg-accent"
+          class="channel-links max-[700px]:hidden rounded-full bg-secondary/45 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--border)_55%,transparent)] hover:bg-accent"
           :aria-label="$t('workspaceUi.header.links', { channel: chat.active.name })"
           @click="chat.active && actions.links(chat.active.id)"
           ><AppIcon

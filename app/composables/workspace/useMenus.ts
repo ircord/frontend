@@ -496,6 +496,16 @@ export function useMenus(messageActions = useMessageActions()) {
                   icon: 'copy',
                   action: () => copy(channelName(c), 'workspaceUi.menus.copiedChannel'),
                 },
+                // Encrypted messages stay out of the link catalog.
+                ...(e2ee.isGroupChannel(c)
+                  ? []
+                  : [
+                      {
+                        label: t('workspaceUi.header.links', { channel: c.name }),
+                        icon: 'link',
+                        action: () => actions.links(c.id),
+                      },
+                    ]),
                 ...historyItems(c),
                 '-' as const,
                 {
