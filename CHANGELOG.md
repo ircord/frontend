@@ -5,6 +5,10 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+### Improved
+
+- A channel's header has a Links button that lists only the links posted in that channel.
+
 ## v0.18.1 — 2026-12-08
 
 ### Fixed
