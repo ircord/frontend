@@ -152,6 +152,7 @@
       "searchChannel": "Search #{channel}",
       "searchConversation": "Search this conversation",
       "news": "News in #{channel}",
+      "links": "Links in #{channel}",
       "gallery": "Gallery of #{channel}",
       "members": "Members",
       "conversationOptions": "Conversation options"

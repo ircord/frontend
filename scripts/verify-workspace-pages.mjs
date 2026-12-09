@@ -368,6 +368,40 @@ try {
   await page.getByRole('button', { name: 'Clear filters', exact: true }).first().click()
   await page.locator('.catalog-card').first().waitFor()
 
+  // A channel's own Links view opens from its header; jumping to a source keeps the draft.
+  await page.getByRole('button', { name: 'Return to conversation', exact: true }).click()
+  await page.waitForURL(`${base}/channel/general`)
+  const channelLinks = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/v1/links' && url.searchParams.getAll('conversation').length === 1
+  })
+  await page
+    .locator('.chat-header')
+    .getByRole('button', { name: 'Links in #general', exact: true })
+    .click()
+  await page.waitForURL((url) => url.pathname === '/links' && url.searchParams.has('channel'))
+  assert.equal((await channelLinks).status(), 200)
+  assert.equal(await page.locator('.composer').count(), 0, 'Links replaces the conversation')
+  await page.locator('.catalog-card-source').first().click()
+  await page.waitForURL(`${base}/channel/general`)
+  await page.locator('.message-row.is-highlighted').waitFor()
+  assert.equal(await composer.evaluate((el) => el.value), draft)
+  // Phones keep the header for the channel name and offer Links in the conversation menu.
+  await page.setViewportSize({ width: 360, height: 800 })
+  assert.equal(await page.locator('.chat-header .channel-links').isVisible(), false)
+  const channelName = page.locator('.chat-header .channel-name')
+  assert(
+    await channelName.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    'The channel name fits the phone header',
+  )
+  await page.locator('.chat-header .conversation-options').click()
+  await page.getByRole('dialog').getByText('Links in #general', { exact: true }).click()
+  await page.waitForURL((url) => url.pathname === '/links' && url.searchParams.has('channel'))
+  await page.locator('.catalog-card').first().waitFor()
+  await page.goBack()
+  await page.waitForURL(`${base}/channel/general`)
+  await page.setViewportSize({ width: 1440, height: 900 })
+
   await tool('Drafts', '/drafts')
   await page.getByRole('button', { name: /^Discard draft in #general/ }).click()
   assert.equal(await page.locator('.draft-row').count(), 0)
