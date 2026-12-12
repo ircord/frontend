@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.18.2 — 2026-12-12
+
 ### Improved
 
 - You can open the links posted in one channel from that channel's header or its menu. On phones, the menu has this option and the header keeps its room for the channel name.
