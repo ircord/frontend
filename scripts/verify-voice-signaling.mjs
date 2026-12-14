@@ -43,9 +43,10 @@ frontend.stdout.on('data', (chunk) => (serverLog = (serverLog + chunk).slice(-40
 frontend.stderr.on('data', (chunk) => (serverLog = (serverLog + chunk).slice(-4000)))
 
 /** Opens signaling on `path` and resolves with the backend's first frame, or rejects. */
-function firstFrame(path, origin = base) {
+function firstFrame(path, origin = base, token = 'test') {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}${path}?access_token=test`, {
+    const query = token ? `?access_token=${token}` : ''
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${path}${query}`, {
       headers: { Origin: origin },
     })
     const timer = setTimeout(() => {
@@ -83,7 +84,17 @@ try {
   assert.equal(await firstFrame('/voice/rtc'), 'joined /voice/rtc')
   await assert.rejects(firstFrame('/voice/rtc', 'http://elsewhere.example'), /HTTP 403/)
   await assert.rejects(firstFrame('/voice/rtc/v1/other'), /HTTP 404/)
-  console.log('Voice signaling reaches the backend on /voice/rtc and /voice/rtc/v1.')
+  // The desktop app's page origins pass only with a voice token; the backend validates it.
+  for (const origin of ['tauri://localhost', 'http://tauri.localhost']) {
+    for (const path of ['/voice/rtc', '/voice/rtc/v1']) {
+      assert.equal(await firstFrame(path, origin), `joined ${path}`)
+      await assert.rejects(firstFrame(path, origin, ''), /HTTP 403/)
+    }
+  }
+  await assert.rejects(firstFrame('/voice/rtc/v1', 'tauri://elsewhere'), /HTTP 403/)
+  console.log(
+    'Voice signaling reaches the backend on /voice/rtc and /voice/rtc/v1, from this server and, with a token, from the desktop app.',
+  )
 } catch (error) {
   console.error(serverLog)
   throw error

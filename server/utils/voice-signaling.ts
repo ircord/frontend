@@ -1,3 +1,4 @@
+import { voiceSignalingOriginAllowed } from '../../shared/utils/voice-signaling-origin'
 import { GoSocket, backendSocketURL, socketOrigin } from './go-socket'
 
 /**
@@ -12,7 +13,7 @@ export const voiceSignalingHandler = defineWebSocketHandler({
     if (!backend || (path !== '/voice/rtc' && path !== '/voice/rtc/v1'))
       throw new Response('Voice signaling unavailable', { status: 404 })
     const origin = request.headers.get('origin')
-    if (origin !== socketOrigin(request.url))
+    if (!voiceSignalingOriginAllowed(origin, socketOrigin(request.url), request.url))
       throw new Response('Origin not allowed', { status: 403 })
     const bridge = new GoSocket(backend, request, true)
     try {

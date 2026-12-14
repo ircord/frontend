@@ -6,8 +6,13 @@ import {
   type MicrophoneSettings,
 } from './voice-microphone'
 
-export function voiceSignalURL(value: string) {
-  const expected = new URL(window.location.origin)
+/**
+ * Checks that a voice credential's server URL is `/voice` on `serverOrigin` and returns it.
+ * `serverOrigin` is the page's own origin on the web and the chosen server in the desktop app,
+ * whose page loads from the app's own origin.
+ */
+export function voiceSignalURL(value: string, serverOrigin: string) {
+  const expected = new URL(serverOrigin)
   expected.protocol = expected.protocol === 'https:' ? 'wss:' : 'ws:'
   const url = new URL(value)
   if (
@@ -82,7 +87,13 @@ export async function captureVoiceEcho(
     deviceId,
     settings,
     bitrateKbps,
-  }: { deviceId: string; settings: MicrophoneSettings; bitrateKbps?: number },
+    serverOrigin,
+  }: {
+    deviceId: string
+    settings: MicrophoneSettings
+    bitrateKbps?: number
+    serverOrigin: string
+  },
   cancel: AbortSignal,
   onRecording: () => void,
   onFallback: (effect: MicrophoneFallback) => void,
@@ -90,7 +101,7 @@ export async function captureVoiceEcho(
   const sdk = await import('livekit-client')
   cancel.throwIfAborted()
   if (!credential.playbackToken) throw new Error('Missing private playback credential')
-  const endpoint = voiceSignalURL(credential.url)
+  const endpoint = voiceSignalURL(credential.url, serverOrigin)
   const sender = new sdk.Room({ publishDefaults: { audioPreset: voiceAudioPreset(bitrateKbps) } })
   const receiver = new sdk.Room()
   let microphone: LocalAudioTrack | undefined

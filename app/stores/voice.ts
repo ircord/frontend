@@ -31,6 +31,8 @@ export const useVoiceStore = defineStore('voice', () => {
   const chat = useChatStore()
   const auth = useAuthStore()
   const platform = usePlatform()
+  /** Signaling goes to the chosen server in the desktop app and to the page's origin on the web. */
+  const signalOrigin = () => platform.serverOrigin || window.location.origin
   const enabled = computed(
     () =>
       import.meta.client &&
@@ -218,6 +220,7 @@ export const useVoiceStore = defineStore('voice', () => {
           deviceId: microphone.value,
           settings: microphoneSettings.value,
           bitrateKbps: room.bitrateKbps,
+          serverOrigin: signalOrigin(),
         },
         signal,
         () => {
@@ -346,7 +349,7 @@ export const useVoiceStore = defineStore('voice', () => {
         return
       }
       credentialID = credential.id
-      await socket.connect(voiceSignalURL(credential.url), credential.token)
+      await socket.connect(voiceSignalURL(credential.url, signalOrigin()), credential.token)
       if (!current()) {
         await socket.disconnect(true)
         return
