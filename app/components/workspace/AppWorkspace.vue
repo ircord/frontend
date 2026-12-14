@@ -19,6 +19,7 @@ import type { MessageLink } from '../../../shared/utils/message-links'
 const chat = useChatStore()
 // Starts end-to-end encryption on this device when the server offers it.
 const e2ee = useE2eeStore()
+const voice = useVoiceStore()
 const { t, n } = useI18n()
 const $t = t
 const router = useRouter()
@@ -705,6 +706,7 @@ useHead({
     }`,
 })
 onBeforeUnmount(() => {
+  void voice.leave()
   clearTimeout(highlightTimer)
   clearTimeout(navMotionTimer)
   clearTimeout(sidebarPhaseTimer)

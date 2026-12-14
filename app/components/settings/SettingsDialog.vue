@@ -5,6 +5,7 @@ import {
   searchSettings,
   settingsDestination,
   settingsGroups,
+  settingsSectionAvailable,
   settingsSections,
   type SettingResult,
   type SettingsAccess,
@@ -26,6 +27,7 @@ const media = useMediaStore()
 const notifications = useNotificationStore()
 const appearance = useAppearanceStore()
 const preferences = usePreferencesStore()
+const voice = useVoiceStore()
 /** Every change saves as it is made; the top bar says so only once something was changed. */
 const saveStatus = computed(() =>
   appearance.saveState === 'saving' || preferences.saveState === 'saving'
@@ -52,6 +54,7 @@ const botList = useQuery({
 const botLimit = computed(() => chat.data?.capabilities.bots?.maxBots ?? 0)
 const access = computed<SettingsAccess>(() => ({
   nativeDevice,
+  voice: voice.enabled,
   emoteAdd: !!(media.instanceQuery.data?.canAdd ?? media.instanceQuery.data?.canManage),
   notificationTest: notifications.mode === platformNotifications.testMode,
   quietHours: notifications.settings.quietHours.enabled,
@@ -74,7 +77,7 @@ const current = computed(() => settingsSections.find((t) => t.id === tab.value)!
 const keyboardless = useMediaQuery('(max-width: 700px) and (pointer: coarse)')
 const e2ee = useE2eeStore()
 const listed = (id: SettingsSectionId) =>
-  (nativeDevice || id !== 'device') &&
+  settingsSectionAvailable(id, access.value) &&
   !(keyboardless.value && id === 'shortcuts') &&
   // Encryption is an experimental server feature: listed only where the server offers it.
   (id !== 'encryption' || e2ee.enabled) &&
@@ -474,6 +477,12 @@ function keydown(event: KeyboardEvent) {
           </div>
           <PrivacySettings v-else-if="tab === 'privacy'" />
           <EncryptionSettings v-else-if="tab === 'encryption'" />
+          <div
+            v-else-if="tab === 'voice-video'"
+            class="contents"
+          >
+            <VoiceVideoSettings v-if="access.voice && !searching && pages.view !== 'list'" />
+          </div>
           <EmoteSettings v-else-if="tab === 'emotes'" />
           <NotificationDevice v-else-if="nativeDevice && tab === 'device'" />
           <BotSettings v-else-if="tab === 'bots'" />
