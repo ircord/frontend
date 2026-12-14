@@ -1,6 +1,11 @@
-import { GoSocket, backendSocketURL, socketOrigin } from '../../../utils/go-socket'
+import { GoSocket, backendSocketURL, socketOrigin } from './go-socket'
 
-export default defineWebSocketHandler({
+/**
+ * Bridges LiveKit signaling to the backend. livekit-client opens /voice/rtc/v1 and falls back
+ * to /voice/rtc; a route file for each path uses this handler, because an optional catch-all
+ * route does not receive the bare path.
+ */
+export const voiceSignalingHandler = defineWebSocketHandler({
   async upgrade(request) {
     const path = new URL(request.url).pathname
     const backend = backendSocketURL()

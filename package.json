@@ -18,6 +18,7 @@
     "test:appearance-motion": "bun scripts/verify-appearance-motion.mjs",
     "test:request-origin": "bun scripts/verify-request-origin.mjs",
     "test:proxy-streaming": "bun scripts/verify-proxy-streaming.mjs",
+    "test:voice-signaling": "bun scripts/verify-voice-signaling.mjs",
     "test:embed-actions": "bun scripts/verify-embed-actions-browser.mjs",
     "test:service-worker": "bun scripts/verify-service-worker-routes.mjs",
     "test:gallery": "bun scripts/verify-gallery-browser.mjs",
