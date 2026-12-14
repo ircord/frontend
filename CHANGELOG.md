@@ -5,6 +5,8 @@ What changed for people using IRCord, newest release first. Each release lists w
 
 ## Unreleased
 
+## v0.19.0 — 2026-12-14
+
 ### New
 
 - Join a server-wide voice channel and keep talking as you browse other conversations.
