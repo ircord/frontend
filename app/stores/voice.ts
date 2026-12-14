@@ -35,10 +35,7 @@ export const useVoiceStore = defineStore('voice', () => {
   const signalOrigin = () => platform.serverOrigin || window.location.origin
   const enabled = computed(
     () =>
-      import.meta.client &&
-      platform.kind !== 'tauri' &&
-      auth.status === 'signed-in' &&
-      chat.data?.capabilities.voice === true,
+      import.meta.client && auth.status === 'signed-in' && chat.data?.capabilities.voice === true,
   )
   const rooms = useQuery({
     key: () => ['voice-rooms', auth.account?.id ?? ''],
